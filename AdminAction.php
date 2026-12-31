@@ -4,27 +4,22 @@ declare(strict_types=1);
 
 namespace TypechoPlugin\SEOKit;
 
-use Throwable;
 use Typecho\Db;
 use Typecho\Widget;
+use TypechoPlugin\SEOKit\Service\AdminMaintenanceService;
 use TypechoPlugin\SEOKit\Service\BackupRestoreService;
 use TypechoPlugin\SEOKit\Service\ConfigManager;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
 use TypechoPlugin\SEOKit\Service\ContentLifecycle;
 use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
-use TypechoPlugin\SEOKit\Service\DiagnosticLogger;
 use TypechoPlugin\SEOKit\Service\EcosystemBridge;
-use TypechoPlugin\SEOKit\Service\EligibilityPolicy;
-use TypechoPlugin\SEOKit\Service\HealthAuditService;
 use TypechoPlugin\SEOKit\Service\InternalLinkRecommender;
-use TypechoPlugin\SEOKit\Service\LinkGraphService;
 use TypechoPlugin\SEOKit\Service\MetaRepository;
 use TypechoPlugin\SEOKit\Service\PublicCache;
 use TypechoPlugin\SEOKit\Service\RedirectManager;
 use TypechoPlugin\SEOKit\Service\SafeHttpClient;
 use TypechoPlugin\SEOKit\Service\TextHelper;
 use TypechoPlugin\SEOKit\Service\TrustedUrlResolver;
-use TypechoPlugin\SEOKit\Service\UrlIndexService;
 use Widget\ActionInterface;
 use Widget\Notice;
 use Widget\Options;
@@ -610,40 +605,8 @@ final class AdminAction extends Widget implements ActionInterface
 
     private function handleExportRedirectsCsv(): void
     {
-        $rows = Db::get()->fetchAll(
-            Db::get()
-                ->select('source_path', 'match_type', 'target_url', 'status_code', 'hits', 'enabled', 'note')
-                ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
-                ->order('id', Db::SORT_DESC)
-        );
-        $lines = ['source_path,match_type,target_url,status_code,hits,enabled,note'];
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $cells = [
-                TextHelper::escCsv((string) ($row['source_path'] ?? '')),
-                TextHelper::escCsv((string) ($row['match_type'] ?? 'exact')),
-                TextHelper::escCsv((string) ($row['target_url'] ?? '')),
-                (string) (int) ($row['status_code'] ?? 301),
-                (string) (int) ($row['hits'] ?? 0),
-                (string) (int) ($row['enabled'] ?? 1),
-                TextHelper::escCsv((string) ($row['note'] ?? ''))
-            ];
-            $escaped = array_map(static function (string $c): string {
-                return '"' . str_replace('"', '""', $c) . '"';
-            }, $cells);
-            $lines[] = implode(',', $escaped);
-        }
-        $csv = "\xEF\xBB\xBF" . implode("\n", $lines) . "\n";
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            if (ob_get_level() > 0) {
-                @ob_clean();
-            }
-            header('Content-Type: text/csv; charset=UTF-8', true);
-            header('Content-Disposition: attachment; filename="seokit-redirects.csv"', true);
-        }
-        $this->response->setStatus(200)->setCharset('UTF-8')->throwContent($csv, 'text/csv');
+        $csv = AdminMaintenanceService::exportRedirectsCsv(Db::get());
+        $this->emitDownload('seokit-redirects.csv', 'text/csv', $csv);
     }
 
     private function handleClear404(): void
@@ -654,320 +617,80 @@ final class AdminAction extends Widget implements ActionInterface
 
     private function handleRefreshHealthAudit(): void
     {
-        $overview = HealthAuditService::computeOverview(Db::get(), Options::alloc(), null, true, false);
-        $saved = $overview['cacheSaved'];
+        $res = AdminMaintenanceService::refreshHealthAudit(Db::get(), Options::alloc());
         if ((string) ($this->request->get('format') ?? '') === 'json') {
-            $status = $overview['stale'] ? 409 : ($saved ? 200 : 500);
-            $this->emitJson($status, [
-                'ok' => !$overview['stale'] && $saved,
-                'healthScore' => $overview['healthScore'],
-                'totalPublic' => $overview['totalPublic'],
-                'generatedAt' => $overview['generatedAt'],
-                'cacheSaved' => $saved,
-                'stale' => $overview['stale'],
-                'cacheBackend' => $overview['cacheBackend']
-            ]);
+            $this->emitJson($res['status'], $res['json']);
 
             return;
         }
-        if ($overview['stale']) {
-            $this->redirectPanel('overview', '另一体检任务正在执行中，请稍候刷新查看最新快照。', 'notice');
-
-            return;
-        }
-        if (!$saved) {
-            $this->redirectPanel(
-                'overview',
-                '体检已完成，但快照写入缓存失败，请检查缓存目录权限或诊断日志。',
-                'notice'
-            );
-
-            return;
-        }
-        $this->redirectPanel(
-            'overview',
-            sprintf(
-                '全站 SEO 体检已完成并写入缓存：共扫描 %d 篇公开内容，健康度 %d / 100。',
-                $overview['totalPublic'],
-                $overview['healthScore']
-            ),
-            'success'
-        );
+        $this->redirectPanel($res['tab'], $res['message'], $res['noticeType']);
     }
 
     private function handleRebuildIndex(): void
     {
-        $db = Db::get();
-        $options = Options::alloc();
-        $now = time();
-
-        $pruned = MetaRepository::pruneOrphanDrafts($db);
-
-        // Phase 1: rebuild lightweight URL path index in cursor batches (no post body read).
-        $urlCursor = 0;
-        do {
-            $urlStep = UrlIndexService::rebuildChunk($db, $options, $urlCursor, 200, $now);
-            $urlCursor = $urlStep['lastCid'];
-        } while (!$urlStep['done']);
-
-        // Phase 2: analyze SEO & rebuild internal links in bounded 50-row cursor batches (no OOM).
-        $cursor = 0;
-        $count = 0;
-        do {
-            $batch = $this->processRebuildBatch($db, $options, $cursor, 50, $now);
-            $count += $batch['processed'];
-            $cursor = $batch['lastCid'];
-        } while (!$batch['done']);
-
-        PublicCache::bumpVersion();
+        $res = AdminMaintenanceService::rebuildFullIndex(Db::get(), Options::alloc());
         $this->redirectPanel(
             'overview',
-            sprintf('全站索引重建完成：已重新评分并计算内链 %d 篇内容，清理孤儿草稿 %d 条。', $count, $pruned),
+            sprintf(
+                '全站索引重建完成：已重新评分并计算内链 %d 篇内容，清理孤儿草稿 %d 条。',
+                $res['processed'],
+                $res['pruned']
+            ),
             'success'
         );
     }
 
     private function handleRebuildIndexChunk(): void
     {
-        $db = Db::get();
-        $options = Options::alloc();
-        $now = time();
-
         $phase = (string) ($this->request->get('phase') ?? 'urls');
-        $afterCid = is_numeric($this->request->get('after_cid')) ? max(0, (int) $this->request->get('after_cid')) : 0;
-        $limit = is_numeric($this->request->get('limit')) ? max(10, min(200, (int) $this->request->get('limit'))) : 50;
-
-        $totalObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.contents')->where('type IN ?', [
-            'post',
-            'page'
-        ]));
-        $total = is_object($totalObj) ? (int) $totalObj->cnt : 0;
-
-        if ($phase === 'urls') {
-            $pruned = $afterCid === 0 ? MetaRepository::pruneOrphanDrafts($db) : 0;
-            $step = UrlIndexService::rebuildChunk($db, $options, $afterCid, 200, $now);
-            $this->emitJson(200, [
-                'ok' => true,
-                'phase' => 'urls',
-                'processed' => $step['processed'],
-                'last_cid' => $step['lastCid'],
-                'done' => $step['done'],
-                'next_phase' => $step['done'] ? 'analyze' : 'urls',
-                'total' => $total,
-                'pruned' => $pruned
-            ]);
-
-            return;
-        }
-
-        $step = $this->processRebuildBatch($db, $options, $afterCid, $limit, $now);
-        if ($step['done']) {
-            PublicCache::bumpVersion();
-        }
-        $this->emitJson(200, [
-            'ok' => true,
-            'phase' => 'analyze',
-            'processed' => $step['processed'],
-            'last_cid' => $step['lastCid'],
-            'done' => $step['done'],
-            'next_phase' => $step['done'] ? 'complete' : 'analyze',
-            'total' => $total,
-            'pruned' => 0
-        ]);
-    }
-
-    /**
-     * @return array{processed: int, lastCid: int, done: bool}
-     */
-    private function processRebuildBatch(Db $db, Options $options, int $afterCid, int $limit, int $now): array
-    {
-        $resolver = new TrustedUrlResolver($db, $options);
-        $siteUrl = $resolver->siteUrl() ?? '';
-        $config = ConfigManager::load($options);
-        if ($afterCid === 0) {
-            LinkGraphService::pruneOrphanEdges($db);
-        }
-
-        $contents = $db->fetchAll(
-            $db
-                ->select('cid', 'title', 'slug', 'created', 'text', 'type', 'status', 'password')
-                ->from('table.contents')
-                ->where('type IN ?', ['post', 'page'])
-                ->where('cid > ?', max(0, $afterCid))
-                ->order('cid', Db::SORT_ASC)
-                ->limit($limit)
-        );
-        if ($contents === []) {
-            return ['processed' => 0, 'lastCid' => $afterCid, 'done' => true];
-        }
-
-        $count = 0;
-        $lastCid = $afterCid;
-        foreach ($contents as $row) {
-            if (!is_array($row) || !isset($row['cid'])) {
-                continue;
-            }
-            $cid = (int) $row['cid'];
-            $type = (string) $row['type'];
-            $existing = MetaRepository::find($db, $type, $cid) ?? MetaRepository::seedFromLegacyFields(
-                $db,
-                $type,
-                $cid
-            );
-            $focusKw = (string) $existing['focus_kw'];
-            $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
-
-            $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
-            $analysis = ContentAnalyzer::analyze([
-                'title' => (string) ($row['title'] ?? ''),
-                'seo_title' => (string) $existing['seo_title'],
-                'seo_desc' => (string) $existing['seo_desc'],
-                'slug' => (string) ($row['slug'] ?? ''),
-                'text' => (string) ($row['text'] ?? ''),
-                'focus_kw' => $focusKw,
-                'is_cornerstone' => (int) $existing['is_cornerstone'],
-                'site_url' => $siteUrl,
-                'kw_conflicts' => $conflicts,
-                'default_title_template' => (string) ($config[$tplKey] ?? ''),
-                'site_name' => (string) $options->title,
-                'site_desc' => (string) $options->description,
-                'sep' => (string) ($config['titleSeparator'] ?? '-')
-            ]);
-
-            MetaRepository::upsert($db, $type, $cid, [
-                'seo_score' => $analysis['seoScore'],
-                'readability_score' => $analysis['readabilityScore']
-            ]);
-
-            $isPublic = EligibilityPolicy::isStrictlyPublicContent($row, $now);
-            LinkGraphService::rebuildForSource($db, $options, $cid, $type, (string) ($row['text'] ?? ''), $isPublic);
-            $lastCid = $cid;
-            $count++;
-        }
-
-        return [
-            'processed' => $count,
-            'lastCid' => $lastCid,
-            'done' => count($contents) < $limit
-        ];
+        $afterCid = is_numeric($this->request->get('after_cid')) ? (int) $this->request->get('after_cid') : 0;
+        $limit = is_numeric($this->request->get('limit')) ? (int) $this->request->get('limit') : 50;
+        $payload = AdminMaintenanceService::rebuildIndexChunk(Db::get(), Options::alloc(), $phase, $afterCid, $limit);
+        $this->emitJson(200, $payload);
     }
 
     private function handleExportJson(): void
     {
-        $config = ConfigManager::load();
-        $export = [
-            'plugin' => ConfigManager::PLUGIN_NAME,
-            'version' => ConfigManager::VERSION,
-            'exported_at' => gmdate('c'),
-            'config' => ConfigManager::exportSafe($config)
-        ];
-        $json = (string) json_encode($export, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            if (ob_get_level() > 0) {
-                @ob_clean();
-            }
-            header('Content-Type: application/json; charset=UTF-8', true);
-            header('Content-Disposition: attachment; filename="seokit-config-export.json"', true);
-        }
-        $this->response->setStatus(200)->setCharset('UTF-8')->throwContent($json, 'application/json');
+        $json = AdminMaintenanceService::exportConfigJson();
+        $this->emitDownload('seokit-config-export.json', 'application/json', $json);
     }
 
     private function handleImportJson(): void
     {
         $raw = (string) ($this->request->get('import_json') ?? '');
-        if (strlen($raw) > 131072) {
-            $this->redirectPanel('overview', '导入 JSON 过大（上限 128 KB）。', 'error');
-
-            return;
-        }
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded) || !isset($decoded['config']) || !is_array($decoded['config'])) {
-            $this->redirectPanel('overview', 'JSON 格式无效，缺少 config 对象。', 'error');
-
-            return;
-        }
-        $current = ConfigManager::load();
-        $incoming = $decoded['config'];
-        // Security: never allow JSON import to overwrite secrets, AI endpoint binding, or dangerous flags.
-        unset(
-            $incoming['aiApiKey'],
-            $incoming['aiApiEndpoint'],
-            $incoming['enableAiAssistant'],
-            $incoming['indexNowKey'],
-            $incoming['baiduPushToken'],
-            $incoming['dropDataOnDeactivate'],
-            $incoming['allowExternalRedirects']
-        );
-        $merged = ConfigManager::normalize(array_merge($current, $incoming));
-        $validationError = ConfigManager::validate($merged);
-        if ($validationError !== null) {
-            $this->redirectPanel('tools', '导入校验未通过：' . $validationError, 'error');
-
-            return;
-        }
-
-        try {
-            $saved = ConfigManager::persistAndSyncRoutes($merged, true);
-            $extra = $saved['skipped'] !== []
-                ? '；冲突路由已保持关闭：' . implode('；', array_values($saved['skipped']))
-                : '';
-            $this->redirectPanel(
-                'tools',
-                '配置导入成功并已同步路由（AI 连接与敏感密钥保持不变）' . $extra . '。',
-                'success'
-            );
-        } catch (Throwable $e) {
-            DiagnosticLogger::record('config_import', $e->getMessage());
-            $this->redirectPanel('tools', '写入配置或同步路由失败。', 'error');
-        }
+        $res = AdminMaintenanceService::importConfigJson($raw);
+        $this->redirectPanel($res['tab'], $res['message'], $res['noticeType']);
     }
 
     private function handleExportFullBackup(): void
     {
-        $backup = BackupRestoreService::exportFullBackup(Db::get(), ConfigManager::load());
-        $json = (string) json_encode($backup, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            if (ob_get_level() > 0) {
-                @ob_clean();
-            }
-            header('Content-Type: application/json; charset=UTF-8', true);
-            header('Content-Disposition: attachment; filename="seokit-full-backup.json"', true);
-        }
-        $this->response->setStatus(200)->setCharset('UTF-8')->throwContent($json, 'application/json');
+        $json = AdminMaintenanceService::exportFullBackupJson(Db::get());
+        $this->emitDownload('seokit-full-backup.json', 'application/json', $json);
     }
 
     private function handleImportFullBackup(): void
     {
         $raw = (string) ($this->request->get('backup_json') ?? '');
         $mode = (string) ($this->request->get('backup_mode') ?? 'merge');
-        $mode = $mode === 'replace' ? 'replace' : 'merge';
-        $res = BackupRestoreService::importFullBackup(Db::get(), $raw, $mode);
+        $res = AdminMaintenanceService::importFullBackup(Db::get(), $raw, $mode);
         $this->redirectPanel('tools', $res['message'], $res['ok'] ? 'success' : 'error');
     }
 
     private function handleExportMetaCsv(): void
     {
-        $csv = BackupRestoreService::exportMetaCsv(Db::get());
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            if (ob_get_level() > 0) {
-                @ob_clean();
-            }
-            header('Content-Type: text/csv; charset=UTF-8', true);
-            header('Content-Disposition: attachment; filename="seokit-meta.csv"', true);
-        }
-        $this->response->setStatus(200)->setCharset('UTF-8')->throwContent($csv, 'text/csv');
+        $csv = AdminMaintenanceService::exportMetaCsv(Db::get());
+        $this->emitDownload('seokit-meta.csv', 'text/csv', $csv);
     }
 
     private function handleRollbackSnapshot(): void
     {
-        $res = BackupRestoreService::rollbackUndoSnapshot(Db::get());
+        $res = AdminMaintenanceService::rollbackSnapshot(Db::get());
         $this->redirectPanel('tools', $res['message'], $res['ok'] ? 'success' : 'error');
     }
 
     private function handleClearCache(): void
     {
-        $removed = PublicCache::clearAll();
-        EcosystemBridge::purgeSpeedKitAll();
+        $removed = AdminMaintenanceService::clearCaches();
         $this->redirectPanel(
             'tools',
             sprintf('已清理 %d 个公开输出缓存文件并刷新缓存版本号（已同步通知 SpeedKit）。', $removed),
@@ -977,8 +700,20 @@ final class AdminAction extends Widget implements ActionInterface
 
     private function handleClearDiagLogs(): void
     {
-        DiagnosticLogger::clear();
+        AdminMaintenanceService::clearDiagnosticLogs();
         $this->redirectPanel('tools', '已清空脱敏诊断日志。', 'success');
+    }
+
+    private function emitDownload(string $filename, string $contentType, string $body): void
+    {
+        if (PHP_SAPI !== 'cli' && !headers_sent()) {
+            if (ob_get_level() > 0) {
+                @ob_clean();
+            }
+            header('Content-Type: ' . $contentType . '; charset=UTF-8', true);
+            header('Content-Disposition: attachment; filename="' . $filename . '"', true);
+        }
+        $this->response->setStatus(200)->setCharset('UTF-8')->throwContent($body, $contentType);
     }
 
     private function canEditContent(User $user, int $cid): bool

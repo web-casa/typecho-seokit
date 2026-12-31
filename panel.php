@@ -6,17 +6,12 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 
 use Typecho\Db;
 use Typecho\Widget\Helper\PageNavigator\Box;
-use TypechoPlugin\SEOKit\Service\BackupRestoreService;
-use TypechoPlugin\SEOKit\Service\EcosystemBridge;
-use TypechoPlugin\SEOKit\Service\ConfigManager;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
 use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
-use TypechoPlugin\SEOKit\Service\DiagnosticLogger;
 use TypechoPlugin\SEOKit\Service\HealthAuditService;
 use TypechoPlugin\SEOKit\Service\MetaRepository;
-use TypechoPlugin\SEOKit\Service\PublicCache;
-use TypechoPlugin\SEOKit\Service\SynergyDetector;
 use TypechoPlugin\SEOKit\Service\TextHelper;
+use TypechoPlugin\SEOKit\Service\WorkbenchContextBuilder;
 
 // admin/extending.php already included common.php (do NOT include it again!).
 // Mandatory secondary auth check: POST body panel=... bypasses Widget\Menu access matching.
@@ -36,41 +31,21 @@ if (!$user->hasLogin() || !$user->pass('editor', true)) {
 
 $db = Db::get();
 DatabaseMigrator::ensureSchemaCurrent($db);
-$config = ConfigManager::load($options);
 $isAdmin = $user->pass('administrator', true);
-$rawTab = $request->get('tab');
-$activeTab = is_string($rawTab) ? TextHelper::trim($rawTab) : 'overview';
-$validTabs = ['overview', 'terms', 'bulk', 'links', 'redirects', 'tools'];
-if (!in_array($activeTab, $validTabs, true)) {
-    $activeTab = 'overview';
-}
-$pageSize = 20;
-$page = max(1, (int) ($request->get('page') ?? 1));
-$rawQuery = $request->get('q');
-$query = is_string($rawQuery) ? TextHelper::trim($rawQuery) : '';
-$adminBaseUrl = rtrim((string) $options->adminUrl, '/');
-$panelBase = $adminBaseUrl . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php');
-$cacheKitActive = SynergyDetector::isPluginActive(SynergyDetector::CACHE_KIT, $options);
-$speedKitActive = SynergyDetector::isPluginActive(SynergyDetector::SPEED_KIT, $options);
-$securityKitActive = SynergyDetector::isPluginActive(SynergyDetector::SECURITY_KIT, $options);
-$cssMtime = @filemtime(__DIR__ . '/assets/admin.css');
-$cssVer = is_int($cssMtime) ? (string) $cssMtime : ConfigManager::VERSION;
-$cssUrl = rtrim((string) $options->pluginUrl, '/') . '/SEOKit/assets/admin.css?v=' . rawurlencode($cssVer);
-$tablesReady = DatabaseMigrator::tablesExist($db);
-
-$issueLabels = [
-    'kw_cannibalization' => '焦点关键词蚕食',
-    'broken_or_redirected_links' => '死链或指向 301 的站内旧链',
-    'canonical_non_self' => '非自引用 Canonical',
-    'noindex_public' => '公开但设为 noindex',
-    'duplicate_title' => '重复 SEO 标题',
-    'duplicate_desc' => '重复 Meta 描述',
-    'missing_desc' => '缺少手写 Meta 描述',
-    'orphan_posts' => '零入链孤岛内容',
-    'missing_img_alt' => '图片缺少 Alt 文本',
-    'thin_content' => '薄内容风险（<150 字/词）',
-    'stale_cornerstone' => '基石长文超过 180 天未更新'
-];
+$shell = WorkbenchContextBuilder::buildShellContext($db, $options, $request, $isAdmin);
+$config = $shell['config'];
+$activeTab = $shell['activeTab'];
+$pageSize = $shell['pageSize'];
+$page = $shell['page'];
+$query = $shell['query'];
+$adminBaseUrl = $shell['adminBaseUrl'];
+$panelBase = $shell['panelBase'];
+$cacheKitActive = $shell['cacheKitActive'];
+$speedKitActive = $shell['speedKitActive'];
+$securityKitActive = $shell['securityKitActive'];
+$cssUrl = $shell['cssUrl'];
+$tablesReady = $shell['tablesReady'];
+$issueLabels = WorkbenchContextBuilder::ISSUE_LABELS;
 
 include 'header.php';
 include 'menu.php';
@@ -108,21 +83,14 @@ include 'menu.php';
                     </div>
                 <?php elseif ($activeTab === 'overview'): ?>
                     <?php
-                    $overview = HealthAuditService::computeOverview($db, $options, null, false, true);
-                    $synergy = SynergyDetector::inspect($config, $options);
-                    $healthBucket = $overview['deferred']
-                        ? 'warn'
-                        : ($overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad'));
-                    $chunkUrl = $security->getIndex('/action/seokit-admin?do=rebuild_index_chunk');
-                    $refreshAuditUrl = $security->getIndex('/action/seokit-admin?do=refresh_health_audit');
-                    $lastScanLabel = $overview['generatedAt'] > 0
-                        ? TextHelper::formatW3cDatetime((int) $overview['generatedAt'], (int) $options->timezone)
-                        : '尚未生成快照';
-                    $cacheModeLabel = $overview['deferred']
-                        ? '冷启动待扫描'
-                        : ($overview['stale'] ? '旧快照（待重新体检）' : ($overview['fromCache'] ? '快照命中' : '实时生成'))
-                            . ' · '
-                            . $overview['cacheBackend'];
+                    $ovCtx = WorkbenchContextBuilder::buildOverviewTab($db, $options, $security, $config);
+                    $overview = $ovCtx['overview'];
+                    $synergy = $ovCtx['synergy'];
+                    $healthBucket = $ovCtx['healthBucket'];
+                    $chunkUrl = $ovCtx['chunkUrl'];
+                    $refreshAuditUrl = $ovCtx['refreshAuditUrl'];
+                    $lastScanLabel = $ovCtx['lastScanLabel'];
+                    $cacheModeLabel = $ovCtx['cacheModeLabel'];
                     ?>
                     <div class="seokit-kpi-grid">
                         <div class="seokit-kpi-card">
@@ -293,7 +261,6 @@ include 'menu.php';
                               if (!form || !window.fetch) return;
                               var chunkUrl = form.getAttribute('data-chunk-url');
                               var phase = 'urls', afterCid = 0, doneCount = 0, total = 0, paused = false, running = false;
-
                               function updateUi(label) {
                                 statusEl.textContent = label;
                                 var pct = total > 0 ? Math.min(100, Math.round((doneCount / total) * 100)) : 100;
@@ -301,7 +268,6 @@ include 'menu.php';
                                 countsEl.textContent = doneCount + ' / ' + total;
                                 pctEl.textContent = pct + '%';
                               }
-
                               function step() {
                                 if (paused || !running) return;
                                 var fd = new FormData();
@@ -312,77 +278,44 @@ include 'menu.php';
                                   .then(function (r) { return r.json(); })
                                   .then(function (res) {
                                     if (!res || !res.ok) {
-                                      running = false;
-                                      btnStart.disabled = false;
+                                      running = false; btnStart.disabled = false;
                                       statusEl.textContent = (res && res.error) ? ('重建中断：' + res.error) : '重建失败，请重试。';
                                       return;
                                     }
                                     total = Number(res.total || 0);
+                                    afterCid = Number(res.last_cid || 0);
                                     if (res.phase === 'urls') {
-                                      afterCid = Number(res.last_cid || 0);
-                                      if (res.done) {
-                                        phase = 'analyze';
-                                        afterCid = 0;
-                                        doneCount = 0;
-                                        updateUi('阶段 2/2：评分与内链图谱重建中…');
-                                      } else {
-                                        doneCount += Number(res.processed || 0);
-                                        updateUi('阶段 1/2：构建永久链接索引…');
-                                      }
+                                      if (res.done) { phase = 'analyze'; afterCid = 0; doneCount = 0; updateUi('阶段 2/2：评分与内链图谱重建中…'); }
+                                      else { doneCount += Number(res.processed || 0); updateUi('阶段 1/2：构建永久链接索引…'); }
                                       setTimeout(step, 30);
                                     } else {
-                                      afterCid = Number(res.last_cid || 0);
                                       doneCount += Number(res.processed || 0);
                                       if (res.done) {
-                                        running = false;
-                                        doneCount = total;
-                                        btnStart.disabled = false;
-                                        btnPause.hidden = true;
-                                        btnResume.hidden = true;
+                                        running = false; doneCount = total; btnStart.disabled = false;
+                                        btnPause.hidden = true; btnResume.hidden = true;
                                         updateUi('全站索引重建完成！正在刷新大盘数据…');
                                         setTimeout(function () { window.location.reload(); }, 800);
-                                      } else {
-                                        updateUi('阶段 2/2：评分与内链图谱重建中…');
-                                        setTimeout(step, 30);
-                                      }
+                                      } else { updateUi('阶段 2/2：评分与内链图谱重建中…'); setTimeout(step, 30); }
                                     }
                                   })
                                   .catch(function () {
-                                    running = false;
-                                    btnStart.disabled = false;
+                                    running = false; btnStart.disabled = false;
                                     statusEl.textContent = '网络请求中断，可点击「继续」恢复。';
-                                    btnPause.hidden = true;
-                                    btnResume.hidden = false;
+                                    btnPause.hidden = true; btnResume.hidden = false;
                                   });
                               }
-
                               form.addEventListener('submit', function (e) {
-                                e.preventDefault();
-                                phase = 'urls';
-                                afterCid = 0;
-                                doneCount = 0;
-                                total = 0;
-                                paused = false;
-                                running = true;
-                                wrap.hidden = false;
-                                btnStart.disabled = true;
-                                btnPause.hidden = false;
-                                btnResume.hidden = true;
-                                updateUi('阶段 1/2：构建永久链接索引…');
-                                step();
+                                e.preventDefault(); phase = 'urls'; afterCid = 0; doneCount = 0; total = 0;
+                                paused = false; running = true; wrap.hidden = false; btnStart.disabled = true;
+                                btnPause.hidden = false; btnResume.hidden = true;
+                                updateUi('阶段 1/2：构建永久链接索引…'); step();
                               });
                               btnPause.addEventListener('click', function () {
-                                paused = true;
-                                btnPause.hidden = true;
-                                btnResume.hidden = false;
+                                paused = true; btnPause.hidden = true; btnResume.hidden = false;
                                 statusEl.textContent = '已暂停（当前进度已保存于页面）。';
                               });
                               btnResume.addEventListener('click', function () {
-                                paused = false;
-                                running = true;
-                                btnPause.hidden = false;
-                                btnResume.hidden = true;
-                                step();
+                                paused = false; running = true; btnPause.hidden = false; btnResume.hidden = true; step();
                               });
                             })();
                             </script>
@@ -390,23 +323,10 @@ include 'menu.php';
                     </div>
 
                 <?php elseif ($activeTab === 'terms'): ?>
-                    <?php
-                    $cntSelect = $db->select(['COUNT(*)' => 'cnt'])->from('table.metas')->where('type IN ?', ['category', 'tag']);
-                    $listSelect = $db->select('mid', 'name', 'slug', 'type', 'count')->from('table.metas')->where('type IN ?', ['category', 'tag']);
-                    if ($query !== '') {
-                        $like = '%' . $query . '%';
-                        $cntSelect->where('(name LIKE ? OR slug LIKE ?)', $like, $like);
-                        $listSelect->where('(name LIKE ? OR slug LIKE ?)', $like, $like);
-                    }
-                    $cntObj = $db->fetchObject($cntSelect);
-                    $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
-                    $terms = $db->fetchAll(
-                        $listSelect->order('type', Db::SORT_ASC)->order('mid', Db::SORT_ASC)->page($page, $pageSize)
-                    );
-                    ?>
+                    <?php $termsCtx = WorkbenchContextBuilder::buildTermsTab($db, $query, $page, $pageSize); ?>
                     <div class="seokit-card-box">
                         <h3>分类与标签 SEO 元数据</h3>
-                        <form method="get" action="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . '/extending.php'); ?>" class="seokit-filter-bar">
+                        <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="terms" />
                             <input type="text" name="q" class="seokit-input" value="<?php echo TextHelper::escHtml($query); ?>" placeholder="搜索分类/标签名称或别名…" />
@@ -415,10 +335,11 @@ include 'menu.php';
                                 <a class="btn btn-xs" href="<?php echo TextHelper::escHtml($panelBase . '&tab=terms'); ?>">重置</a>
                             <?php endif; ?>
                         </form>
-                        <?php if (!empty($terms)): foreach ($terms as $term):
+                        <?php if ($termsCtx['items'] !== []): foreach ($termsCtx['items'] as $item):
+                            $term = $item['term'];
+                            $tMeta = $item['meta'];
                             $mid = (int) $term['mid'];
                             $tType = (string) $term['type'];
-                            $tMeta = MetaRepository::find($db, $tType, $mid) ?? MetaRepository::emptyMeta($tType, $mid);
                             ?>
                             <form method="post" action="<?php echo TextHelper::escHtml($security->getIndex('/action/seokit-admin?do=save_term_meta')); ?>" class="seokit-term-form" style="padding:12px 0;border-bottom:1px solid #e2e8f0;">
                                 <input type="hidden" name="mid" value="<?php echo $mid; ?>" />
@@ -445,36 +366,22 @@ include 'menu.php';
                             <p>暂无匹配的分类或标签。</p>
                         <?php endif; ?>
                         <ul class="typecho-pager">
-                            <?php (new Box($total, $page, $pageSize, $panelBase . '&tab=terms&q=' . rawurlencode($query) . '&page={page}'))->render(); ?>
+                            <?php (new Box($termsCtx['total'], $page, $pageSize, $panelBase . '&tab=terms&q=' . rawurlencode($query) . '&page={page}'))->render(); ?>
                         </ul>
                     </div>
 
                 <?php elseif ($activeTab === 'bulk'): ?>
                     <?php
-                    $rawIssue = $request->get('issue');
-                    $issue = is_string($rawIssue) ? TextHelper::trim($rawIssue) : '';
-                    if (!in_array($issue, HealthAuditService::VALID_ISSUES, true)) {
-                        $issue = '';
-                    }
-                    $bulkRes = HealthAuditService::queryBulkContents($db, $options, $issue, $query, $page, $pageSize);
-                    $total = $bulkRes['total'];
-                    $contents = $bulkRes['rows'];
-                    $postIds = [];
-                    $pageIds = [];
-                    foreach ($contents as $c) {
-                        if ((string) $c['type'] === 'page') {
-                            $pageIds[] = (int) $c['cid'];
-                        } else {
-                            $postIds[] = (int) $c['cid'];
-                        }
-                    }
-                    // Seed rows missing from seokit_meta with legacy table.fields so bulk edit never wipes them.
-                    $postMetas = MetaRepository::findOrSeedManyByIds($db, 'post', $postIds);
-                    $pageMetas = MetaRepository::findOrSeedManyByIds($db, 'page', $pageIds);
+                    $bulkCtx = WorkbenchContextBuilder::buildBulkTab($db, $options, $request, $query, $page, $pageSize);
+                    $issue = $bulkCtx['issue'];
+                    $total = $bulkCtx['total'];
+                    $contents = $bulkCtx['contents'];
+                    $postMetas = $bulkCtx['postMetas'];
+                    $pageMetas = $bulkCtx['pageMetas'];
                     ?>
                     <div class="seokit-card-box">
                         <h3>批量编辑 SEO 标题、描述与焦点关键词</h3>
-                        <form method="get" action="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . '/extending.php'); ?>" class="seokit-filter-bar">
+                        <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="bulk" />
                             <select name="issue" class="seokit-select">
@@ -502,16 +409,10 @@ include 'menu.php';
                             <div class="typecho-table-wrap">
                                 <table class="typecho-list-table">
                                     <thead>
-                                    <tr>
-                                        <th>内容</th>
-                                        <th>焦点关键词</th>
-                                        <th>SEO 标题</th>
-                                        <th>Meta 描述</th>
-                                        <th>索引</th>
-                                    </tr>
+                                    <tr><th>内容</th><th>焦点关键词</th><th>SEO 标题</th><th>Meta 描述</th><th>索引</th></tr>
                                     </thead>
                                     <tbody>
-                                    <?php if (!empty($contents)): foreach ($contents as $c):
+                                    <?php if ($contents !== []): foreach ($contents as $c):
                                         $cid = (int) $c['cid'];
                                         $cType = (string) $c['type'];
                                         $m = ($cType === 'page' ? ($pageMetas[$cid] ?? null) : ($postMetas[$cid] ?? null))
@@ -521,7 +422,7 @@ include 'menu.php';
                                         <tr>
                                             <td>
                                                 <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket($score)); ?>"></span>
-                                                <a href="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . ($cType === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . $cid); ?>"><?php echo TextHelper::escHtml((string) $c['title']); ?></a>
+                                                <a href="<?php echo TextHelper::escHtml($adminBaseUrl . ($cType === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . $cid); ?>"><?php echo TextHelper::escHtml((string) $c['title']); ?></a>
                                             </td>
                                             <td><input type="text" name="items[<?php echo $cid; ?>][focus_kw]" class="seokit-input" value="<?php echo TextHelper::escHtml((string) $m['focus_kw']); ?>" /></td>
                                             <td><input type="text" name="items[<?php echo $cid; ?>][seo_title]" class="seokit-input" value="<?php echo TextHelper::escHtml((string) $m['seo_title']); ?>" /></td>
@@ -551,12 +452,9 @@ include 'menu.php';
 
                 <?php elseif ($activeTab === 'links'): ?>
                     <?php
-                    $rawFilter = $request->get('filter');
-                    $filter = is_string($rawFilter) ? TextHelper::trim($rawFilter) : 'orphans';
-                    if (!in_array($filter, ['orphans', 'cornerstone', 'issues'], true)) {
-                        $filter = 'orphans';
-                    }
-                    $now = time();
+                    $linksCtx = WorkbenchContextBuilder::buildLinksTab($db, $options, $request, $query, $page, $pageSize);
+                    $filter = $linksCtx['filter'];
+                    $total = $linksCtx['total'];
                     ?>
                     <div class="seokit-card-box">
                         <h3>内链图谱：孤岛文章、基石内容与死链/301 旧链</h3>
@@ -565,7 +463,7 @@ include 'menu.php';
                             <a class="btn btn-s<?php echo $filter === 'cornerstone' ? ' primary seokit-inline-btn' : ''; ?>" href="<?php echo TextHelper::escHtml($panelBase . '&tab=links&filter=cornerstone'); ?>">基石内容（Cornerstone）</a>
                             <a class="btn btn-s<?php echo $filter === 'issues' ? ' primary seokit-inline-btn' : ''; ?>" href="<?php echo TextHelper::escHtml($panelBase . '&tab=links&filter=issues'); ?>">死链与 301 陈旧内链</a>
                         </div>
-                        <form method="get" action="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . '/extending.php'); ?>" class="seokit-filter-bar">
+                        <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="links" />
                             <input type="hidden" name="filter" value="<?php echo TextHelper::escHtml($filter); ?>" />
@@ -575,18 +473,14 @@ include 'menu.php';
                                 <a class="btn btn-xs" href="<?php echo TextHelper::escHtml($panelBase . '&tab=links&filter=' . rawurlencode($filter)); ?>">重置</a>
                             <?php endif; ?>
                         </form>
-                        <?php if ($filter === 'issues'):
-                            $liRes = HealthAuditService::queryLinkIssues($db, $options, $query, $page, $pageSize, $now);
-                            $total = $liRes['total'];
-                            $issueRows = $liRes['rows'];
-                            ?>
+                        <?php if ($filter === 'issues'): ?>
                             <div class="typecho-table-wrap">
                                 <table class="typecho-list-table">
                                     <thead><tr><th>来源内容</th><th>目标路径</th><th>锚文本</th><th>诊断结果</th></tr></thead>
                                     <tbody>
-                                    <?php if (!empty($issueRows)): foreach ($issueRows as $ir): ?>
+                                    <?php if ($linksCtx['issueRows'] !== []): foreach ($linksCtx['issueRows'] as $ir): ?>
                                         <tr>
-                                            <td><a href="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . ($ir['source_type'] === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . (string) $ir['source_cid']); ?>"><?php echo TextHelper::escHtml($ir['source_title']); ?></a></td>
+                                            <td><a href="<?php echo TextHelper::escHtml($adminBaseUrl . ($ir['source_type'] === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . (string) $ir['source_cid']); ?>"><?php echo TextHelper::escHtml($ir['source_title']); ?></a></td>
                                             <td><code><?php echo TextHelper::escHtml($ir['target_path']); ?></code></td>
                                             <td><?php echo TextHelper::escHtml($ir['anchor'] !== '' ? $ir['anchor'] : '—'); ?></td>
                                             <td><?php echo TextHelper::escHtml($ir['detail']); ?></td>
@@ -597,49 +491,19 @@ include 'menu.php';
                                     </tbody>
                                 </table>
                             </div>
-                        <?php else:
-                            $cntQ = $db->select(['COUNT(*)' => 'cnt'])
-                                ->from('table.contents AS c')
-                                ->join('table.' . DatabaseMigrator::TABLE_META . ' AS m', 'm.object_id = c.cid AND m.object_type = c.type', Db::LEFT_JOIN)
-                                ->where('c.type IN ?', ['post', 'page'])
-                                ->where('c.status = ?', 'publish')
-                                ->where('c.created <= ?', $now)
-                                ->where("(c.password IS NULL OR c.password = '')");
-                            $dataQ = $db->select('c.cid', 'c.title', 'c.type', 'm.seo_score', 'm.readability_score', 'm.incoming_links', 'm.outgoing_links', 'm.is_cornerstone')
-                                ->from('table.contents AS c')
-                                ->join('table.' . DatabaseMigrator::TABLE_META . ' AS m', 'm.object_id = c.cid AND m.object_type = c.type', Db::LEFT_JOIN)
-                                ->where('c.type IN ?', ['post', 'page'])
-                                ->where('c.status = ?', 'publish')
-                                ->where('c.created <= ?', $now)
-                                ->where("(c.password IS NULL OR c.password = '')");
-                            if ($filter === 'cornerstone') {
-                                $cntQ->where('m.is_cornerstone = ?', 1);
-                                $dataQ->where('m.is_cornerstone = ?', 1);
-                            } else {
-                                $cntQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
-                                $dataQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
-                            }
-                            if ($query !== '') {
-                                $like = '%' . $query . '%';
-                                $cntQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
-                                $dataQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
-                            }
-                            $cntObj = $db->fetchObject($cntQ);
-                            $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
-                            $linkRows = $db->fetchAll($dataQ->order('c.cid', Db::SORT_DESC)->page($page, $pageSize));
-                            ?>
+                        <?php else: ?>
                             <div class="typecho-table-wrap">
                                 <table class="typecho-list-table">
                                     <thead><tr><th>标题</th><th>SEO</th><th>可读/GEO</th><th>站内入链</th><th>站内出链</th><th>基石</th></tr></thead>
                                     <tbody>
-                                    <?php if (!empty($linkRows)): foreach ($linkRows as $lr):
+                                    <?php if ($linksCtx['linkRows'] !== []): foreach ($linksCtx['linkRows'] as $lr):
                                         $cid = (int) $lr['cid'];
                                         $cType = (string) $lr['type'];
                                         $s = isset($lr['seo_score']) ? (int) $lr['seo_score'] : -1;
                                         $r = isset($lr['readability_score']) ? (int) $lr['readability_score'] : -1;
                                         ?>
                                         <tr>
-                                            <td><a href="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . ($cType === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . $cid); ?>"><?php echo TextHelper::escHtml((string) $lr['title']); ?></a></td>
+                                            <td><a href="<?php echo TextHelper::escHtml($adminBaseUrl . ($cType === 'page' ? '/write-page.php?cid=' : '/write-post.php?cid=') . $cid); ?>"><?php echo TextHelper::escHtml((string) $lr['title']); ?></a></td>
                                             <td class="seokit-tabular"><span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket($s)); ?>"></span> <?php echo $s >= 0 ? $s : '--'; ?></td>
                                             <td class="seokit-tabular"><span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket($r)); ?>"></span> <?php echo $r >= 0 ? $r : '--'; ?></td>
                                             <td class="seokit-tabular"><?php echo (int) ($lr['incoming_links'] ?? 0); ?></td>
@@ -660,41 +524,9 @@ include 'menu.php';
 
                 <?php elseif ($activeTab === 'redirects'): ?>
                     <?php
-                    $rawPrefillSource = $request->get('prefill_source');
-                    $prefillSource = TextHelper::normalizePath(
-                        is_string($rawPrefillSource) ? TextHelper::trim($rawPrefillSource) : ''
-                    );
-                    if ($prefillSource === '/') {
-                        $prefillSource = '';
-                    }
-                    $redirPage = max(1, (int) ($request->get('rpage') ?? $page));
-                    $logPage = max(1, (int) ($request->get('lpage') ?? 1));
-                    $rawRq = $request->get('rq');
-                    $rq = is_string($rawRq) ? TextHelper::trim($rawRq) : '';
-                    $rawLq = $request->get('lq');
-                    $lq = is_string($rawLq) ? TextHelper::trim($rawLq) : '';
-
-                    $rCntQ = $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);
-                    $rDataQ = $db->select()->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);
-                    if ($rq !== '') {
-                        $likeR = '%' . $rq . '%';
-                        $rCntQ->where('(source_path LIKE ? OR target_url LIKE ? OR note LIKE ?)', $likeR, $likeR, $likeR);
-                        $rDataQ->where('(source_path LIKE ? OR target_url LIKE ? OR note LIKE ?)', $likeR, $likeR, $likeR);
-                    }
-                    $rCntObj = $db->fetchObject($rCntQ);
-                    $rTotal = is_object($rCntObj) ? (int) $rCntObj->cnt : 0;
-                    $redirects = $db->fetchAll($rDataQ->order('id', Db::SORT_DESC)->page($redirPage, $pageSize));
-
-                    $lCntQ = $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_LOGS_404);
-                    $lDataQ = $db->select()->from('table.' . DatabaseMigrator::TABLE_LOGS_404);
-                    if ($lq !== '') {
-                        $likeL = '%' . $lq . '%';
-                        $lCntQ->where('(request_path LIKE ? OR referer LIKE ?)', $likeL, $likeL);
-                        $lDataQ->where('(request_path LIKE ? OR referer LIKE ?)', $likeL, $likeL);
-                    }
-                    $lCntObj = $db->fetchObject($lCntQ);
-                    $lTotal = is_object($lCntObj) ? (int) $lCntObj->cnt : 0;
-                    $logs404 = $db->fetchAll($lDataQ->order('hits', Db::SORT_DESC)->order('last_seen_at', Db::SORT_DESC)->page($logPage, $pageSize));
+                    $rCtx = WorkbenchContextBuilder::buildRedirectsTab($db, $request, $page, $pageSize);
+                    $rq = $rCtx['rq'];
+                    $lq = $rCtx['lq'];
                     ?>
                     <div class="seokit-card-box">
                         <h3>新增 / 更新重定向规则</h3>
@@ -702,7 +534,7 @@ include 'menu.php';
                             <div class="seokit-field-grid">
                                 <div class="seokit-field">
                                     <label for="sk-r-src">源路径（同站相对路径）</label>
-                                    <input id="sk-r-src" type="text" name="source_path" class="seokit-input" value="<?php echo TextHelper::escHtml($prefillSource); ?>" placeholder="/old-slug.html" required />
+                                    <input id="sk-r-src" type="text" name="source_path" class="seokit-input" value="<?php echo TextHelper::escHtml($rCtx['prefillSource']); ?>" placeholder="/old-slug.html" required />
                                 </div>
                                 <div class="seokit-field">
                                     <label for="sk-r-tgt">目标 URL（410/451 可留空）</label>
@@ -736,12 +568,12 @@ include 'menu.php';
 
                     <div class="seokit-card-box">
                         <div class="seokit-label-row" style="margin-bottom:10px;">
-                            <h3 style="margin:0;">当前重定向规则（共 <?php echo (int) $rTotal; ?> 条）</h3>
+                            <h3 style="margin:0;">当前重定向规则（共 <?php echo (int) $rCtx['rTotal']; ?> 条）</h3>
                             <form method="post" action="<?php echo TextHelper::escHtml($security->getIndex('/action/seokit-admin?do=export_redirects_csv')); ?>">
                                 <button type="submit" class="btn btn-s">导出 CSV</button>
                             </form>
                         </div>
-                        <form method="get" action="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . '/extending.php'); ?>" class="seokit-filter-bar">
+                        <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="redirects" />
                             <input type="text" name="rq" class="seokit-input" value="<?php echo TextHelper::escHtml($rq); ?>" placeholder="搜索源路径、目标或备注…" />
@@ -754,7 +586,7 @@ include 'menu.php';
                             <table class="typecho-list-table">
                                 <thead><tr><th>源路径</th><th>模式</th><th>目标</th><th>状态码</th><th>命中</th><th>操作</th></tr></thead>
                                 <tbody>
-                                <?php if (!empty($redirects)): foreach ($redirects as $r): ?>
+                                <?php if ($rCtx['redirects'] !== []): foreach ($rCtx['redirects'] as $r): ?>
                                     <tr>
                                         <td><code><?php echo TextHelper::escHtml((string) $r['source_path']); ?></code></td>
                                         <td><?php echo TextHelper::escHtml((string) $r['match_type']); ?></td>
@@ -780,20 +612,20 @@ include 'menu.php';
                             </table>
                         </div>
                         <ul class="typecho-pager">
-                            <?php (new Box($rTotal, $redirPage, $pageSize, $panelBase . '&tab=redirects&rq=' . rawurlencode($rq) . '&lq=' . rawurlencode($lq) . '&rpage={page}'))->render(); ?>
+                            <?php (new Box($rCtx['rTotal'], $rCtx['redirPage'], $pageSize, $panelBase . '&tab=redirects&rq=' . rawurlencode($rq) . '&lq=' . rawurlencode($lq) . '&rpage={page}'))->render(); ?>
                         </ul>
                     </div>
 
                     <div class="seokit-card-box">
                         <div class="seokit-label-row" style="margin-bottom:10px;">
-                            <h3 style="margin:0;">404 监控日志（自动剥离 Query 参数，共 <?php echo (int) $lTotal; ?> 条）</h3>
+                            <h3 style="margin:0;">404 监控日志（自动剥离 Query 参数，共 <?php echo (int) $rCtx['lTotal']; ?> 条）</h3>
                             <?php if ($isAdmin): ?>
                                 <form method="post" action="<?php echo TextHelper::escHtml($security->getIndex('/action/seokit-admin?do=clear_404')); ?>">
                                     <button type="submit" class="btn btn-s btn-warn">清空日志</button>
                                 </form>
                             <?php endif; ?>
                         </div>
-                        <form method="get" action="<?php echo TextHelper::escHtml(rtrim((string) $options->adminUrl, '/') . '/extending.php'); ?>" class="seokit-filter-bar">
+                        <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="redirects" />
                             <input type="text" name="lq" class="seokit-input" value="<?php echo TextHelper::escHtml($lq); ?>" placeholder="搜索 404 路径或来源…" />
@@ -806,7 +638,7 @@ include 'menu.php';
                             <table class="typecho-list-table">
                                 <thead><tr><th>404 路径</th><th>命中次数</th><th>最近访问</th><th>来源</th><th>操作</th></tr></thead>
                                 <tbody>
-                                <?php if (!empty($logs404)): foreach ($logs404 as $log): ?>
+                                <?php if ($rCtx['logs404'] !== []): foreach ($rCtx['logs404'] as $log): ?>
                                     <tr>
                                         <td><code><?php echo TextHelper::escHtml((string) $log['request_path']); ?></code></td>
                                         <td class="seokit-tabular"><?php echo (int) $log['hits']; ?></td>
@@ -821,16 +653,17 @@ include 'menu.php';
                             </table>
                         </div>
                         <ul class="typecho-pager">
-                            <?php (new Box($lTotal, $logPage, $pageSize, $panelBase . '&tab=redirects&rq=' . rawurlencode($rq) . '&lq=' . rawurlencode($lq) . '&lpage={page}'))->render(); ?>
+                            <?php (new Box($rCtx['lTotal'], $rCtx['logPage'], $pageSize, $panelBase . '&tab=redirects&rq=' . rawurlencode($rq) . '&lq=' . rawurlencode($lq) . '&lpage={page}'))->render(); ?>
                         </ul>
                     </div>
 
                 <?php elseif ($activeTab === 'tools'): ?>
                     <?php
-                    $snap = BackupRestoreService::getUndoSnapshotInfo();
-                    $cacheStatus = PublicCache::getStatus();
-                    $ckStatus = EcosystemBridge::cacheKitStatus();
-                    $diagLogs = DiagnosticLogger::all();
+                    $toolsCtx = WorkbenchContextBuilder::buildToolsTab();
+                    $snap = $toolsCtx['snap'];
+                    $cacheStatus = $toolsCtx['cacheStatus'];
+                    $ckStatus = $toolsCtx['ckStatus'];
+                    $diagLogs = $toolsCtx['diagLogs'];
                     ?>
                     <div class="seokit-card-box">
                         <h3>SEO 元数据与重定向全量备份 / 恢复</h3>

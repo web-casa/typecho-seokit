@@ -536,4 +536,95 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
 
         \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
     }
+
+    public function testInternalLinkRecommenderRecallsOldCornerstoneAndKeywordPostBeyond500RecentLimit(): void
+    {
+        $options = $this->reloadOptions();
+        $now = 1767225600;
+
+        $oldCornerCid = $this->insertContent([
+            'title' => 'Kubernetes 容器网络深度排障指南',
+            'slug' => 'old-k8s-network',
+            'status' => 'publish',
+            'created' => $now - (900 * 86400),
+            'modified' => $now - (900 * 86400),
+            'text' => '<!--markdown-->深入剖析 Kubernetes 网络插件与 CNI 排障。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $oldCornerCid, [
+            'focus_kw' => 'kubernetes 网络',
+            'is_cornerstone' => 1,
+            'incoming_links' => 0
+        ]);
+
+        $oldKeywordCid = $this->insertContent([
+            'title' => 'eBPF 内核态网络可观测实战',
+            'slug' => 'old-ebpf-observe',
+            'status' => 'publish',
+            'created' => $now - (850 * 86400),
+            'modified' => $now - (850 * 86400),
+            'text' => '<!--markdown-->使用 eBPF 追踪容器 TCP 重传与延迟抖动。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $oldKeywordCid, [
+            'focus_kw' => 'ebpf 观测',
+            'is_cornerstone' => 0,
+            'incoming_links' => 0
+        ]);
+
+        $privateCornerCid = $this->insertContent([
+            'title' => 'Kubernetes 网络内部未公开基石草稿',
+            'slug' => 'private-k8s-corner',
+            'status' => 'private',
+            'created' => $now - (800 * 86400),
+            'modified' => $now - (800 * 86400),
+            'text' => '<!--markdown-->私密基石文章绝不应被内链推荐召回。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $privateCornerCid, [
+            'focus_kw' => 'kubernetes 网络',
+            'is_cornerstone' => 1,
+            'incoming_links' => 0
+        ]);
+
+        // Bulk insert 515 newer unrelated public posts so old posts fall outside modified DESC LIMIT 500.
+        for ($i = 1; $i <= 515; $i++) {
+            $this->insertContent([
+                'title' => '日常记录第 ' . (string) $i . ' 篇',
+                'slug' => 'daily-note-' . (string) $i,
+                'status' => 'publish',
+                'created' => $now - (600 - $i),
+                'modified' => $now - (600 - $i),
+                'text' => '<!--markdown-->无关日常杂记内容。'
+            ]);
+        }
+
+        $cornerRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => 0,
+                'title' => '集群 Kubernetes 网络性能评估',
+                'text' => '本文围绕 kubernetes 网络 进行压测与调优。',
+                'focus_kw' => 'kubernetes 网络'
+            ],
+            5,
+            $now
+        );
+        self::assertNotEmpty($cornerRecs);
+        self::assertSame($oldCornerCid, $cornerRecs[0]['cid']);
+        self::assertNotContains($privateCornerCid, array_column($cornerRecs, 'cid'));
+
+        $kwRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => 0,
+                'title' => '云原生 eBPF 观测体系',
+                'text' => '我们采用 ebpf 观测 方案定位生产尾延迟。',
+                'focus_kw' => 'ebpf 观测'
+            ],
+            5,
+            $now
+        );
+        self::assertNotEmpty($kwRecs);
+        self::assertSame($oldKeywordCid, $kwRecs[0]['cid']);
+    }
 }

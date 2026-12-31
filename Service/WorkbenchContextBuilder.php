@@ -1,0 +1,380 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TypechoPlugin\SEOKit\Service;
+
+use Typecho\Db;
+use Typecho\Widget\Request;
+use Widget\Options;
+use Widget\Security;
+
+if (!defined('__TYPECHO_ROOT_DIR__')) {
+    exit;
+}
+
+/**
+ * Prepares per-tab view models and paginated query datasets for SEOKit/panel.php.
+ */
+final class WorkbenchContextBuilder
+{
+    public const VALID_TABS = ['overview', 'terms', 'bulk', 'links', 'redirects', 'tools'];
+
+    public const ISSUE_LABELS = [
+        'kw_cannibalization' => '焦点关键词蚕食',
+        'broken_or_redirected_links' => '死链或指向 301 的站内旧链',
+        'canonical_non_self' => '非自引用 Canonical',
+        'noindex_public' => '公开但设为 noindex',
+        'duplicate_title' => '重复 SEO 标题',
+        'duplicate_desc' => '重复 Meta 描述',
+        'missing_desc' => '缺少手写 Meta 描述',
+        'orphan_posts' => '零入链孤岛内容',
+        'missing_img_alt' => '图片缺少 Alt 文本',
+        'thin_content' => '薄内容风险（<150 字/词）',
+        'stale_cornerstone' => '基石长文超过 180 天未更新'
+    ];
+
+    /**
+     * @return array{
+     *   activeTab: string,
+     *   pageSize: int,
+     *   page: int,
+     *   query: string,
+     *   adminBaseUrl: string,
+     *   panelBase: string,
+     *   cacheKitActive: bool,
+     *   speedKitActive: bool,
+     *   securityKitActive: bool,
+     *   cssUrl: string,
+     *   tablesReady: bool,
+     *   config: array<string, mixed>,
+     *   isAdmin: bool
+     * }
+     */
+    public static function buildShellContext(Db $db, Options $options, Request $request, bool $isAdmin): array
+    {
+        $config = ConfigManager::load($options);
+        $rawTab = $request->get('tab');
+        $activeTab = is_string($rawTab) ? TextHelper::trim($rawTab) : 'overview';
+        if (!in_array($activeTab, self::VALID_TABS, true)) {
+            $activeTab = 'overview';
+        }
+        $pageSize = 20;
+        $page = max(1, (int) ($request->get('page') ?? 1));
+        $rawQuery = $request->get('q');
+        $query = is_string($rawQuery) ? TextHelper::trim($rawQuery) : '';
+        $adminBaseUrl = rtrim((string) $options->adminUrl, '/');
+        $panelBase = $adminBaseUrl . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php');
+        $cssMtime = @filemtime(dirname(__DIR__) . '/assets/admin.css');
+        $cssVer = is_int($cssMtime) ? (string) $cssMtime : ConfigManager::VERSION;
+        $cssUrl = rtrim((string) $options->pluginUrl, '/') . '/SEOKit/assets/admin.css?v=' . rawurlencode($cssVer);
+
+        return [
+            'activeTab' => $activeTab,
+            'pageSize' => $pageSize,
+            'page' => $page,
+            'query' => $query,
+            'adminBaseUrl' => $adminBaseUrl,
+            'panelBase' => $panelBase,
+            'cacheKitActive' => SynergyDetector::isPluginActive(SynergyDetector::CACHE_KIT, $options),
+            'speedKitActive' => SynergyDetector::isPluginActive(SynergyDetector::SPEED_KIT, $options),
+            'securityKitActive' => SynergyDetector::isPluginActive(SynergyDetector::SECURITY_KIT, $options),
+            'cssUrl' => $cssUrl,
+            'tablesReady' => DatabaseMigrator::tablesExist($db),
+            'config' => $config,
+            'isAdmin' => $isAdmin
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    public static function buildOverviewTab(Db $db, Options $options, Security $security, array $config): array
+    {
+        $overview = HealthAuditService::computeOverview($db, $options, null, false, true);
+        $synergy = SynergyDetector::inspect($config, $options);
+        $healthBucket = $overview['deferred']
+            ? 'warn'
+            : ($overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad'));
+        $lastScanLabel = $overview['generatedAt'] > 0
+            ? TextHelper::formatW3cDatetime((int) $overview['generatedAt'], (int) $options->timezone)
+            : '尚未生成快照';
+        $cacheModeLabel = $overview['deferred']
+            ? '冷启动待扫描'
+            : ($overview['stale'] ? '旧快照（待重新体检）' : ($overview['fromCache'] ? '快照命中' : '实时生成'))
+            . ' · '
+            . $overview['cacheBackend'];
+
+        return [
+            'overview' => $overview,
+            'synergy' => $synergy,
+            'healthBucket' => $healthBucket,
+            'chunkUrl' => $security->getIndex('/action/seokit-admin?do=rebuild_index_chunk'),
+            'refreshAuditUrl' => $security->getIndex('/action/seokit-admin?do=refresh_health_audit'),
+            'lastScanLabel' => $lastScanLabel,
+            'cacheModeLabel' => $cacheModeLabel
+        ];
+    }
+
+    /**
+     * @return array{
+     *   total: int,
+     *   items: array<int, array{term: array<string, mixed>, meta: array<string, mixed>}>
+     * }
+     */
+    public static function buildTermsTab(Db $db, string $query, int $page, int $pageSize): array
+    {
+        $cntSelect = $db->select(['COUNT(*)' => 'cnt'])->from('table.metas')->where('type IN ?', ['category', 'tag']);
+        $listSelect = $db
+            ->select('mid', 'name', 'slug', 'type', 'count')
+            ->from('table.metas')
+            ->where('type IN ?', ['category', 'tag']);
+        if ($query !== '') {
+            $like = '%' . $query . '%';
+            $cntSelect->where('(name LIKE ? OR slug LIKE ?)', $like, $like);
+            $listSelect->where('(name LIKE ? OR slug LIKE ?)', $like, $like);
+        }
+        $cntObj = $db->fetchObject($cntSelect);
+        $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
+        $terms = $db->fetchAll(
+            $listSelect->order('type', Db::SORT_ASC)->order('mid', Db::SORT_ASC)->page($page, $pageSize)
+        );
+
+        $items = [];
+        foreach ($terms as $term) {
+            if (!is_array($term) || !isset($term['mid'], $term['type'])) {
+                continue;
+            }
+            $mid = (int) $term['mid'];
+            $tType = (string) $term['type'];
+            $items[] = [
+                'term' => $term,
+                'meta' => MetaRepository::find($db, $tType, $mid) ?? MetaRepository::emptyMeta($tType, $mid)
+            ];
+        }
+
+        return ['total' => $total, 'items' => $items];
+    }
+
+    /**
+     * @return array{
+     *   issue: string,
+     *   total: int,
+     *   contents: array<int, array<string, mixed>>,
+     *   postMetas: array<int, array<string, mixed>>,
+     *   pageMetas: array<int, array<string, mixed>>
+     * }
+     */
+    public static function buildBulkTab(
+        Db $db,
+        Options $options,
+        Request $request,
+        string $query,
+        int $page,
+        int $pageSize
+    ): array {
+        $rawIssue = $request->get('issue');
+        $issue = is_string($rawIssue) ? TextHelper::trim($rawIssue) : '';
+        if (!in_array($issue, HealthAuditService::VALID_ISSUES, true)) {
+            $issue = '';
+        }
+        $bulkRes = HealthAuditService::queryBulkContents($db, $options, $issue, $query, $page, $pageSize);
+        $contents = $bulkRes['rows'];
+        $postIds = [];
+        $pageIds = [];
+        foreach ($contents as $c) {
+            if ((string) $c['type'] === 'page') {
+                $pageIds[] = (int) $c['cid'];
+            } else {
+                $postIds[] = (int) $c['cid'];
+            }
+        }
+
+        // Seed rows missing from seokit_meta with legacy table.fields so bulk edit never wipes them.
+        return [
+            'issue' => $issue,
+            'total' => $bulkRes['total'],
+            'contents' => $contents,
+            'postMetas' => MetaRepository::findOrSeedManyByIds($db, 'post', $postIds),
+            'pageMetas' => MetaRepository::findOrSeedManyByIds($db, 'page', $pageIds)
+        ];
+    }
+
+    /**
+     * @return array{
+     *   filter: string,
+     *   total: int,
+     *   issueRows: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
+     *   linkRows: array<int, array<string, mixed>>
+     * }
+     */
+    public static function buildLinksTab(
+        Db $db,
+        Options $options,
+        Request $request,
+        string $query,
+        int $page,
+        int $pageSize,
+        ?int $now = null
+    ): array {
+        $now = $now ?? time();
+        $rawFilter = $request->get('filter');
+        $filter = is_string($rawFilter) ? TextHelper::trim($rawFilter) : 'orphans';
+        if (!in_array($filter, ['orphans', 'cornerstone', 'issues'], true)) {
+            $filter = 'orphans';
+        }
+
+        if ($filter === 'issues') {
+            $liRes = HealthAuditService::queryLinkIssues($db, $options, $query, $page, $pageSize, $now);
+
+            return [
+                'filter' => $filter,
+                'total' => $liRes['total'],
+                'issueRows' => $liRes['rows'],
+                'linkRows' => []
+            ];
+        }
+
+        $cntQ = $db
+            ->select(['COUNT(*)' => 'cnt'])
+            ->from('table.contents AS c')
+            ->join(
+                'table.' . DatabaseMigrator::TABLE_META . ' AS m',
+                'm.object_id = c.cid AND m.object_type = c.type',
+                Db::LEFT_JOIN
+            )
+            ->where('c.type IN ?', ['post', 'page'])
+            ->where('c.status = ?', 'publish')
+            ->where('c.created <= ?', $now)
+            ->where("(c.password IS NULL OR c.password = '')");
+        $dataQ = $db
+            ->select(
+                'c.cid',
+                'c.title',
+                'c.type',
+                'm.seo_score',
+                'm.readability_score',
+                'm.incoming_links',
+                'm.outgoing_links',
+                'm.is_cornerstone'
+            )
+            ->from('table.contents AS c')
+            ->join(
+                'table.' . DatabaseMigrator::TABLE_META . ' AS m',
+                'm.object_id = c.cid AND m.object_type = c.type',
+                Db::LEFT_JOIN
+            )
+            ->where('c.type IN ?', ['post', 'page'])
+            ->where('c.status = ?', 'publish')
+            ->where('c.created <= ?', $now)
+            ->where("(c.password IS NULL OR c.password = '')");
+
+        if ($filter === 'cornerstone') {
+            $cntQ->where('m.is_cornerstone = ?', 1);
+            $dataQ->where('m.is_cornerstone = ?', 1);
+        } else {
+            $cntQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
+            $dataQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
+        }
+        if ($query !== '') {
+            $like = '%' . $query . '%';
+            $cntQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
+            $dataQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
+        }
+        $cntObj = $db->fetchObject($cntQ);
+        $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
+        $linkRows = $db->fetchAll($dataQ->order('c.cid', Db::SORT_DESC)->page($page, $pageSize));
+
+        return [
+            'filter' => $filter,
+            'total' => $total,
+            'issueRows' => [],
+            'linkRows' => $linkRows
+        ];
+    }
+
+    /**
+     * @return array{
+     *   prefillSource: string,
+     *   redirPage: int,
+     *   logPage: int,
+     *   rq: string,
+     *   lq: string,
+     *   rTotal: int,
+     *   redirects: array<int, array<string, mixed>>,
+     *   lTotal: int,
+     *   logs404: array<int, array<string, mixed>>
+     * }
+     */
+    public static function buildRedirectsTab(Db $db, Request $request, int $page, int $pageSize): array
+    {
+        $rawPrefillSource = $request->get('prefill_source');
+        $prefillSource = TextHelper::normalizePath(
+            is_string($rawPrefillSource) ? TextHelper::trim($rawPrefillSource) : ''
+        );
+        if ($prefillSource === '/') {
+            $prefillSource = '';
+        }
+        $redirPage = max(1, (int) ($request->get('rpage') ?? $page));
+        $logPage = max(1, (int) ($request->get('lpage') ?? 1));
+        $rawRq = $request->get('rq');
+        $rq = is_string($rawRq) ? TextHelper::trim($rawRq) : '';
+        $rawLq = $request->get('lq');
+        $lq = is_string($rawLq) ? TextHelper::trim($rawLq) : '';
+
+        $rCntQ = $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);
+        $rDataQ = $db->select()->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);
+        if ($rq !== '') {
+            $likeR = '%' . $rq . '%';
+            $rCntQ->where('(source_path LIKE ? OR target_url LIKE ? OR note LIKE ?)', $likeR, $likeR, $likeR);
+            $rDataQ->where('(source_path LIKE ? OR target_url LIKE ? OR note LIKE ?)', $likeR, $likeR, $likeR);
+        }
+        $rCntObj = $db->fetchObject($rCntQ);
+        $rTotal = is_object($rCntObj) ? (int) $rCntObj->cnt : 0;
+        $redirects = $db->fetchAll($rDataQ->order('id', Db::SORT_DESC)->page($redirPage, $pageSize));
+
+        $lCntQ = $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_LOGS_404);
+        $lDataQ = $db->select()->from('table.' . DatabaseMigrator::TABLE_LOGS_404);
+        if ($lq !== '') {
+            $likeL = '%' . $lq . '%';
+            $lCntQ->where('(request_path LIKE ? OR referer LIKE ?)', $likeL, $likeL);
+            $lDataQ->where('(request_path LIKE ? OR referer LIKE ?)', $likeL, $likeL);
+        }
+        $lCntObj = $db->fetchObject($lCntQ);
+        $lTotal = is_object($lCntObj) ? (int) $lCntObj->cnt : 0;
+        $logs404 = $db->fetchAll(
+            $lDataQ->order('hits', Db::SORT_DESC)->order('last_seen_at', Db::SORT_DESC)->page($logPage, $pageSize)
+        );
+
+        return [
+            'prefillSource' => $prefillSource,
+            'redirPage' => $redirPage,
+            'logPage' => $logPage,
+            'rq' => $rq,
+            'lq' => $lq,
+            'rTotal' => $rTotal,
+            'redirects' => $redirects,
+            'lTotal' => $lTotal,
+            'logs404' => $logs404
+        ];
+    }
+
+    /**
+     * @return array{
+     *   snap: array{ts: int, reason: string, count: int, hasRedirects: bool}|null,
+     *   cacheStatus: array{version: int, files: int, backend: string},
+     *   ckStatus: array{installed: bool, active: bool, available: bool, driver: string},
+     *   diagLogs: array<int, array{ts: int, op: string, cid: int, msg: string}>
+     * }
+     */
+    public static function buildToolsTab(): array
+    {
+        return [
+            'snap' => BackupRestoreService::getUndoSnapshotInfo(),
+            'cacheStatus' => PublicCache::getStatus(),
+            'ckStatus' => EcosystemBridge::cacheKitStatus(),
+            'diagLogs' => DiagnosticLogger::all()
+        ];
+    }
+}

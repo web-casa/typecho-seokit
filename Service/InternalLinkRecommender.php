@@ -60,18 +60,154 @@ final class InternalLinkRecommender
             }
         }
 
-        // Pull recent/cornerstone public candidate pool (bounded to 500 to stay fast on large blogs).
-        $rows = $db->fetchAll(
+        $currentTokens = self::extractTokens($currentTitle . ' ' . $currentFocus);
+
+        // Multi-bucket candidate CID recall (never selects table.contents.text, bounded to 600 CIDs):
+        // Bucket 1: cornerstone posts + focus keyword / title needle matches
+        // Bucket 2: same category / tag relationship matches
+        // Bucket 3: recent public posts
+        $pool = [];
+        $addPoolCid = static function (int $cid) use (&$pool, $currentCid): void {
+            if ($cid > 0 && $cid !== $currentCid && count($pool) < 600) {
+                $pool[$cid] = $cid;
+            }
+        };
+
+        // Bucket 1a: cornerstone articles (prioritizing low incoming links & oldest first)
+        try {
+            $cornerRows = $db->fetchAll(
+                $db
+                    ->select('object_id')
+                    ->from('table.' . DatabaseMigrator::TABLE_META)
+                    ->where('object_type IN ?', ['post', 'page'])
+                    ->where('is_cornerstone = ?', 1)
+                    ->order('incoming_links', Db::SORT_ASC)
+                    ->order('object_id', Db::SORT_ASC)
+                    ->limit(150)
+            );
+            foreach ($cornerRows as $cr) {
+                if (is_array($cr) && isset($cr['object_id'])) {
+                    $addPoolCid((int) $cr['object_id']);
+                }
+            }
+        } catch (Throwable $e) {
+            DiagnosticLogger::record('link_rec_cornerstone', $e->getMessage(), $currentCid);
+        }
+
+        // Bucket 1b: safe keyword / token LIKE recall across focus_kw and titles (no ESCAPE keyword)
+        $needles = [];
+        $rawCandidates = array_merge([$currentFocus], array_slice($currentTokens, 0, 3));
+        foreach ($rawCandidates as $cand) {
+            $clean = str_replace(['%', '_', '\\'], '', TextHelper::strtolower(TextHelper::collapseWhitespace($cand)));
+            if ($clean !== '' && TextHelper::strlen($clean) >= 2 && !isset($needles[$clean])) {
+                $needles[$clean] = '%' . $clean . '%';
+                if (count($needles) >= 4) {
+                    break;
+                }
+            }
+        }
+        if ($needles !== []) {
+            $likeValues = array_values($needles);
+            try {
+                $kwCond = implode(' OR ', array_fill(0, count($likeValues), 'LOWER(focus_kw) LIKE ?'));
+                $kwQ = $db
+                    ->select('object_id')
+                    ->from('table.' . DatabaseMigrator::TABLE_META)
+                    ->where('object_type IN ?', ['post', 'page']);
+                $kwArgs = array_merge(['(' . $kwCond . ')'], $likeValues);
+                $kwQ->where(...$kwArgs);
+                $kwRows = $db->fetchAll($kwQ->order('incoming_links', Db::SORT_ASC)->limit(100));
+                foreach ($kwRows as $kr) {
+                    if (is_array($kr) && isset($kr['object_id'])) {
+                        $addPoolCid((int) $kr['object_id']);
+                    }
+                }
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('link_rec_kw', $e->getMessage(), $currentCid);
+            }
+
+            try {
+                $titleCond = implode(' OR ', array_fill(0, count($likeValues), 'LOWER(title) LIKE ?'));
+                $tQ = $db
+                    ->select('cid')
+                    ->from('table.contents')
+                    ->where('type IN ?', ['post', 'page'])
+                    ->where('status = ?', 'publish')
+                    ->where('created <= ?', $now)
+                    ->where("(password IS NULL OR password = '')");
+                $tArgs = array_merge(['(' . $titleCond . ')'], $likeValues);
+                $tQ->where(...$tArgs);
+                $tRows = $db->fetchAll($tQ->order('modified', Db::SORT_DESC)->limit(100));
+                foreach ($tRows as $tr) {
+                    if (is_array($tr) && isset($tr['cid'])) {
+                        $addPoolCid((int) $tr['cid']);
+                    }
+                }
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('link_rec_title', $e->getMessage(), $currentCid);
+            }
+        }
+
+        // Bucket 2: shared category or tag relationships
+        $midPool = array_values(array_unique(array_merge(array_keys($currentCats), array_keys($currentTags))));
+        if ($midPool !== []) {
+            $relCandRows = $db->fetchAll(
+                $db
+                    ->select('cid')
+                    ->from('table.relationships')
+                    ->where('mid IN ?', $midPool)
+                    ->order('cid', Db::SORT_DESC)
+                    ->limit(200)
+            );
+            foreach ($relCandRows as $rc) {
+                if (is_array($rc) && isset($rc['cid'])) {
+                    $addPoolCid((int) $rc['cid']);
+                }
+            }
+        }
+
+        // Bucket 3: recent public posts
+        $recentRows = $db->fetchAll(
             $db
-                ->select('cid', 'title', 'slug', 'created', 'type', 'status', 'password')
+                ->select('cid')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
                 ->where('created <= ?', $now)
                 ->where("(password IS NULL OR password = '')")
                 ->order('modified', Db::SORT_DESC)
-                ->limit(500)
+                ->limit(250)
         );
+        foreach ($recentRows as $rr) {
+            if (is_array($rr) && isset($rr['cid'])) {
+                $addPoolCid((int) $rr['cid']);
+            }
+        }
+
+        $poolCids = array_values($pool);
+        if ($poolCids === []) {
+            return [];
+        }
+
+        // Re-verify strict public visibility on every candidate CID (drops drafts/private/future/password rows).
+        $rows = [];
+        foreach (array_chunk($poolCids, 500) as $chunk) {
+            $fetched = $db->fetchAll(
+                $db
+                    ->select('cid', 'title', 'slug', 'created', 'type', 'status', 'password')
+                    ->from('table.contents')
+                    ->where('type IN ?', ['post', 'page'])
+                    ->where('status = ?', 'publish')
+                    ->where('created <= ?', $now)
+                    ->where("(password IS NULL OR password = '')")
+                    ->where('cid IN ?', $chunk)
+            );
+            foreach ($fetched as $fRow) {
+                if (is_array($fRow)) {
+                    $rows[] = $fRow;
+                }
+            }
+        }
         if ($rows === []) {
             return [];
         }
@@ -80,7 +216,7 @@ final class InternalLinkRecommender
         $postIds = [];
         $pageIds = [];
         foreach ($rows as $row) {
-            if (!is_array($row) || !isset($row['cid'])) {
+            if (!isset($row['cid'])) {
                 continue;
             }
             $cid = (int) $row['cid'];
@@ -126,11 +262,10 @@ final class InternalLinkRecommender
             }
         }
 
-        $currentTokens = self::extractTokens($currentTitle . ' ' . $currentFocus);
         $results = [];
 
         foreach ($rows as $row) {
-            if (!is_array($row) || !isset($row['cid'])) {
+            if (!isset($row['cid'])) {
                 continue;
             }
             $cid = (int) $row['cid'];
