@@ -96,7 +96,7 @@ final class ContentAnalyzer
         $siteUrl = rtrim((string) ($input['site_url'] ?? ''), '/');
         $kwConflicts = isset($input['kw_conflicts']) ? (int) $input['kw_conflicts'] : 0;
 
-        $effectiveTitle = $seoTitle !== '' ? $seoTitle : $title;
+        $effectiveTitle = self::resolveEffectiveTitle($title, $seoTitle, $input);
         $plainText = TextHelper::markdownToPlainText($rawText);
         $plainLower = TextHelper::strtolower($plainText);
         $wordCount = TextHelper::countContentUnits($plainText);
@@ -487,6 +487,40 @@ final class ContentAnalyzer
         }
 
         return 'bad';
+    }
+
+    /**
+     * Resolve effective SERP title identically to assets/editor.js.
+     * Falls back to raw title when no default_title_template is supplied (preserving legacy callers).
+     *
+     * @param array<string, mixed> $input
+     */
+    private static function resolveEffectiveTitle(string $title, string $seoTitle, array $input): string
+    {
+        $defaultTpl = TextHelper::trim((string) ($input['default_title_template'] ?? ''));
+        if ($defaultTpl === '' && strpos($seoTitle, '%%') === false) {
+            return $seoTitle !== '' ? $seoTitle : $title;
+        }
+
+        $tpl = $seoTitle !== '' ? $seoTitle : $defaultTpl;
+        $sep = TextHelper::trim((string) ($input['sep'] ?? '-'));
+        $currentYear = isset($input['current_year'])
+            ? (string) $input['current_year']
+            : sprintf('%d', (int) gmdate('Y'));
+        $map = [
+            '%%title%%' => $title,
+            '%%sitename%%' => (string) ($input['site_name'] ?? ''),
+            '%%sitedesc%%' => (string) ($input['site_desc'] ?? ''),
+            '%%sep%%' => $sep !== '' ? $sep : '-',
+            '%%category%%' => '',
+            '%%tag%%' => '',
+            '%%excerpt%%' => '',
+            '%%author%%' => '',
+            '%%page%%' => '',
+            '%%currentyear%%' => $currentYear
+        ];
+
+        return TextHelper::collapseWhitespace(str_replace(array_keys($map), array_values($map), $tpl));
     }
 
     /**

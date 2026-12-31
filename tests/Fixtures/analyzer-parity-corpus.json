@@ -1,0 +1,129 @@
+[
+  {
+    "name": "chinese_cornerstone_complete",
+    "input": {
+      "title": "Typecho SEO 优化完整指南",
+      "seo_title": "",
+      "seo_desc": "全面介绍 Typecho SEO 优化策略，覆盖标题模板、结构化数据、内链图谱与 GEO 引用优化，帮助中文博客获得稳定自然搜索流量。",
+      "slug": "typecho-seo-guide",
+      "text": "<!--markdown-->Typecho SEO 优化是提升独立博客自然搜索流量与 AI 搜索可见度的核心工程。本文系统拆解技术基建、关键词布局、内容结构与内链建设。\n\n## 技术基础与索引策略\n\n首先，站点应开启 HTTPS 与伪静态。此外，合理的 Canonical 标签和 XML Sitemap 能显著减少重复抓取。\n\n因此，建议在发布前核对每篇文章的标题长度与描述摘要。\n\n- 开启伪静态固定链接\n- 输出规范 JSON-LD 图谱\n- 定期检查 404 与重定向\n\n## 关键词与内链优化\n\n然而，仅依赖关键词并不足够。例如，结合 [内链教程](/archives/2/) 与 [Google 官方指南](https://developers.google.com/search/docs) 可以同时提升站内权重传递与来源可信度。\n\n![Typecho SEO 架构图](https://example.com/seo.png)\n\n最后，总结来说，持续做好 Typecho SEO 优化并保持结构清晰，能够带来更稳定的长尾搜索表现。",
+      "focus_kw": "Typecho SEO",
+      "is_cornerstone": 1,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0,
+      "default_title_template": "%%title%% %%sep%% %%sitename%%",
+      "site_name": "测试博客",
+      "site_desc": "性能与搜索实战",
+      "sep": "-",
+      "current_year": "2027"
+    }
+  },
+  {
+    "name": "mixed_cjk_english_with_code_and_table",
+    "input": {
+      "title": "Nginx FastCGI Cache 调优",
+      "seo_title": "Nginx FastCGI Cache 实战调优 %%sep%% %%currentyear%%",
+      "seo_desc": "实测 Nginx FastCGI Cache 配置与 Redis 对象缓存协同，附性能对比表。",
+      "slug": "nginx-fastcgi-cache",
+      "text": "<!--markdown-->Nginx FastCGI Cache 能让 Typecho 动态页面响应延迟下降一个数量级。下面结合真实配置与对比数据说明关键参数。\n\n```nginx\nfastcgi_cache_path /var/cache/nginx levels=1:2 keys_zone=TQA:64m;\n```\n\n| 方案 | TTFB | SQL/req |\n| --- | --- | --- |\n| Native | 17ms | 22 |\n| FastCGI | 1.7ms | 0 |\n\n因此，开启缓存后务必配置登录态 Cookie 绕过规则，例如参考 [缓存白名单](https://example.com/cache-rules/) 与 [Nginx 文档](https://nginx.org/en/docs/)。",
+      "focus_kw": "nginx fastcgi",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0,
+      "default_title_template": "%%title%% %%sep%% %%sitename%%",
+      "site_name": "运维笔记",
+      "site_desc": "Linux 与 Web 性能",
+      "sep": "|",
+      "current_year": "2027"
+    }
+  },
+  {
+    "name": "mixed_md_and_html_images_missing_alt",
+    "input": {
+      "title": "图片优化与 Alt 检查",
+      "seo_title": "图片优化实战",
+      "seo_desc": "检查 Markdown 与 HTML 图片的 Alt 属性覆盖情况与性能影响。",
+      "slug": "image-alt-check",
+      "text": "<!--markdown-->图片优化是网页体验的重要环节。本文演示多种图片语法混合时的检测规则。\n\n![说明文字](https://example.com/a.png)\n\n<img src=\"/b.png\" alt=\"\" />\n\n<img src='/c.png' alt='单引号描述' />\n\n<img src=\"/d.png\" />",
+      "focus_kw": "图片优化",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
+  },
+  {
+    "name": "keyword_stuffing_warning",
+    "input": {
+      "title": "缓存缓存缓存",
+      "seo_title": "缓存教程",
+      "seo_desc": "缓存配置与缓存优化的简单说明。",
+      "slug": "cache-stuffing",
+      "text": "<!--markdown-->缓存缓存缓存缓存缓存缓存缓存缓存缓存缓存。缓存是重点，缓存很关键，缓存需要正确配置。",
+      "focus_kw": "缓存",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
+  },
+  {
+    "name": "thin_content_no_focus_kw",
+    "input": {
+      "title": "短笔记",
+      "seo_title": "",
+      "seo_desc": "",
+      "slug": "short-note",
+      "text": "<!--markdown-->这是一段非常简短的随手记录。",
+      "focus_kw": "",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
+  },
+  {
+    "name": "keyword_cannibalization_conflict",
+    "input": {
+      "title": "Docker 部署教程",
+      "seo_title": "Docker 部署 Typecho 教程",
+      "seo_desc": "使用 Docker Compose 一键部署 Typecho 并挂载持久化数据卷与反代证书。",
+      "slug": "docker-deploy",
+      "text": "<!--markdown-->Docker 部署可以大幅简化 Typecho 环境搭建与迁移流程。本文给出可复现的 Compose 编排方案。\n\n## 容器编排\n\n首先准备 MariaDB 与 PHP-FPM 容器。其次配置 Nginx 反向代理。",
+      "focus_kw": "Docker 部署",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 2
+    }
+  },
+  {
+    "name": "html_entities_and_long_sentences",
+    "input": {
+      "title": "HTML &amp; Entity Test",
+      "seo_title": "HTML &amp; Entity SEO Check",
+      "seo_desc": "Testing HTML entities like &quot;quoted&quot; terms and &nbsp; spacing inside Typecho Markdown analysis.",
+      "slug": "html-entity-test",
+      "text": "<!--markdown-->When evaluating &quot;Typecho&quot; &amp; Markdown parsing, it is critical to ensure that PHP and JavaScript analyzers normalize entities consistently so that scores never drift between the live editor and server persistence across complex articles containing long compound sentences and technical terminology.\n\nHowever, many developers overlook &apos;single quotes&apos; and extra&nbsp;spaces during implementation.\n\nTherefore, a shared fixture corpus guarantees parity forever.",
+      "focus_kw": "Typecho",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
+  },
+  {
+    "name": "template_var_expansion_no_custom_title",
+    "input": {
+      "title": "关于本站",
+      "seo_title": "",
+      "seo_desc": "了解本站的技术栈、更新频率与开源插件维护计划。",
+      "slug": "about",
+      "text": "<!--markdown-->本站专注于记录开源软件工程实践、Linux 系统运维以及 Typecho 插件研发心得。所有文章均附带可复现实验步骤与源码链接，方便读者按需验证。",
+      "focus_kw": "开源软件",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0,
+      "default_title_template": "%%title%% %%sep%% %%sitename%% %%sep%% %%currentyear%%",
+      "site_name": "SEOKit Lab",
+      "site_desc": "SEO 与 GEO 实验室",
+      "sep": "—",
+      "current_year": "2027"
+    }
+  }
+]

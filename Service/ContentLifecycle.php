@@ -409,6 +409,9 @@ final class ContentLifecycle
         $focusKw = isset($payload['focus_kw']) ? (string) $payload['focus_kw'] : '';
         $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $excludeCid)) : 0;
 
+        $config = ConfigManager::load($options);
+        $tplKey = (string) ($row['type'] ?? 'post') === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
+
         $analysis = ContentAnalyzer::analyze([
             'title' => (string) ($row['title'] ?? ''),
             'seo_title' => (string) ($payload['seo_title'] ?? ''),
@@ -418,7 +421,11 @@ final class ContentLifecycle
             'focus_kw' => $focusKw,
             'is_cornerstone' => ConfigManager::toFlag($payload['is_cornerstone'] ?? 0),
             'site_url' => $resolver->siteUrl() ?? '',
-            'kw_conflicts' => $conflicts
+            'kw_conflicts' => $conflicts,
+            'default_title_template' => (string) ($config[$tplKey] ?? ''),
+            'site_name' => (string) $options->title,
+            'site_desc' => (string) $options->description,
+            'sep' => (string) ($config['titleSeparator'] ?? '-')
         ]);
 
         $payload['seo_score'] = $analysis['seoScore'];

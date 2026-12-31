@@ -2,16 +2,6 @@
 (function () {
   'use strict';
 
-  var box = document.getElementById('seokit-metabox');
-  if (!box) return;
-
-  var cfg = {};
-  try {
-    cfg = JSON.parse(box.getAttribute('data-seokit-config') || '{}');
-  } catch (e) {
-    cfg = {};
-  }
-
   var TRANS_ZH = [
     '因此', '所以', '然而', '但是', '此外', '另外', '而且', '同时',
     '例如', '比如', '譬如', '换言之', '也就是说', '具体来说',
@@ -26,22 +16,23 @@
     'secondly', 'because', 'although', 'instead', 'similarly'
   ];
 
-  var elTitle = document.getElementById('title');
-  var elText = document.getElementById('text');
-  var elSlug = document.getElementById('slug');
-  var elFocus = document.getElementById('seokit-focus-kw');
-  var elSeoTitle = document.getElementById('seokit-seo-title');
-  var elSeoDesc = document.getElementById('seokit-seo-desc');
-  var elOgTitle = document.getElementById('seokit-og-title');
-  var elOgDesc = document.getElementById('seokit-og-desc');
-  var elOgImg = document.getElementById('seokit-og-image');
-  var elCanonical = document.getElementById('seokit-canonical');
-  var elSitemapExclude = document.getElementById('seokit-sitemap-exclude');
-  var elCornerHidden = document.getElementById('seokit-cornerstone');
-  var elCornerSide = document.getElementById('seokit-side-cornerstone');
-  var elSerpPreview = document.getElementById('seokit-serp-preview');
-  var elKwConflict = document.getElementById('seokit-kw-conflict');
-  var kwConflictCount = 0;
+  function decodeHtmlEntities(str) {
+    return String(str || '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&#(\d+);/g, function (_, dec) {
+        var cp = parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#x([0-9a-f]+);/gi, function (_, hex) {
+        var cp = parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&amp;/gi, '&');
+  }
 
   function toPlain(raw) {
     var s = String(raw || '').replace(/^<!--markdown-->/, '');
@@ -58,6 +49,7 @@
     s = s.replace(/^[ \t]*\d+\.[ \t]+/gm, '');
     s = s.replace(/[*_~]{1,3}/g, '');
     s = s.replace(/<[^>]+>/g, ' ');
+    s = decodeHtmlEntities(s);
     return s.replace(/\s+/g, ' ').trim();
   }
 
@@ -89,19 +81,20 @@
     return Math.round(width * scale);
   }
 
-  function resolveVars(tpl, titleVal) {
-    var sep = cfg.sep || '-';
+  function resolveVars(tpl, titleVal, opts) {
+    var o = opts || {};
+    var sep = String(o.sep || '-').trim() || '-';
     var map = {
       '%%title%%': titleVal || '',
-      '%%sitename%%': cfg.siteName || '',
-      '%%sitedesc%%': cfg.siteDesc || '',
+      '%%sitename%%': o.siteName || '',
+      '%%sitedesc%%': o.siteDesc || '',
       '%%sep%%': sep,
       '%%category%%': '',
       '%%tag%%': '',
       '%%excerpt%%': '',
       '%%author%%': '',
       '%%page%%': '',
-      '%%currentyear%%': String(new Date().getFullYear())
+      '%%currentyear%%': String(o.currentYear || new Date().getFullYear())
     };
     var out = String(tpl || '');
     Object.keys(map).forEach(function (k) {
@@ -110,10 +103,14 @@
     return out.replace(/\s+/g, ' ').trim();
   }
 
-  function dotBucket(score) {
-    if (score >= 75) return 'good';
-    if (score >= 45) return 'warn';
-    return 'bad';
+  function resolveEffectiveTitle(title, seoTitle, opts) {
+    var o = opts || {};
+    var defaultTpl = String(o.defaultTitleTemplate || '').trim();
+    if (!defaultTpl && seoTitle.indexOf('%%') === -1) {
+      return seoTitle || title;
+    }
+    var tpl = seoTitle || defaultTpl;
+    return resolveVars(tpl, title, o);
   }
 
   function scoreChecks(checks) {
@@ -123,6 +120,235 @@
       sum += c.status === 'good' ? 100 : (c.status === 'warn' ? 55 : 15);
     });
     return Math.round(sum / checks.length);
+  }
+
+  function extractImages(raw) {
+    var alts = [];
+    var s = String(raw || '');
+    var reMd = /!\[([^\]]*)\]\([^)]+\)/g;
+    var m;
+    while ((m = reMd.exec(s)) !== null) {
+      alts.push(String(m[1] || ''));
+    }
+    var reHtml = /<img\b([^>]*)>/gi;
+    while ((m = reHtml.exec(s)) !== null) {
+      var attrs = String(m[1] || '');
+      var dm = attrs.match(/\balt\s*=\s*"([^"]*)"/i);
+      if (dm) {
+        alts.push(String(dm[1] || ''));
+      } else {
+        var sm = attrs.match(/\balt\s*=\s*'([^']*)'/i);
+        alts.push(sm ? String(sm[1] || '') : '');
+      }
+    }
+    return alts;
+  }
+
+  function countLinks(raw, siteUrl) {
+    var urls = [];
+    var m;
+    var reMd = /(^|[^!])\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
+    while ((m = reMd.exec(raw)) !== null) urls.push(m[2]);
+    var reHtml = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+    while ((m = reHtml.exec(raw)) !== null) urls.push(m[1]);
+    var siteHost = '';
+    try { siteHost = siteUrl ? new URL(siteUrl).hostname.toLowerCase() : ''; } catch (e) {}
+    var internal = 0, external = 0;
+    urls.forEach(function (u) {
+      u = String(u || '').trim();
+      if (!u || u[0] === '#') return;
+      if (u[0] === '/' && u[1] !== '/') { internal++; return; }
+      try {
+        var h = new URL(u).hostname.toLowerCase();
+        if (siteHost && h === siteHost) internal++;
+        else external++;
+      } catch (e) {}
+    });
+    return { internal: internal, external: external };
+  }
+
+  function analyzeInput(input) {
+    var inp = input || {};
+    var title = String(inp.title || '').trim();
+    var seoTitleRaw = String(inp.seo_title || '').trim();
+    var seoDescRaw = String(inp.seo_desc || '').trim();
+    var slug = String(inp.slug || '').trim();
+    var rawText = String(inp.text || '');
+    var focusKw = String(inp.focus_kw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    var isCorner = Number(inp.is_cornerstone || 0) === 1;
+    var siteUrl = String(inp.site_url || '').replace(/\/$/, '');
+    var kwConflicts = Number(inp.kw_conflicts || 0);
+    var tplOpts = {
+      defaultTitleTemplate: inp.default_title_template || '',
+      siteName: inp.site_name || '',
+      siteDesc: inp.site_desc || '',
+      sep: inp.sep || '-',
+      currentYear: inp.current_year || ''
+    };
+
+    var effectiveTitle = resolveEffectiveTitle(title, seoTitleRaw, tplOpts);
+    var plain = toPlain(rawText);
+    var plainLower = plain.toLowerCase();
+    var units = countUnits(plain);
+    var titlePx = pixelWidth(effectiveTitle, true);
+    var descPx = pixelWidth(seoDescRaw, false);
+
+    // SEO Checks (IDs & thresholds strictly aligned with Service/ContentAnalyzer.php)
+    var seoChecks = [];
+    if (!focusKw) seoChecks.push({ id: 'focus_kw', status: 'warn', label: '未设置焦点关键词', detail: '填写 1 个核心主题词以开启覆盖检查。' });
+    else if (focusKw.length > 40) seoChecks.push({ id: 'focus_kw', status: 'warn', label: '焦点关键词偏长', detail: '建议精简至 2-12 个字。' });
+    else seoChecks.push({ id: 'focus_kw', status: 'good', label: '已设置焦点关键词', detail: '当前：' + focusKw });
+
+    if (focusKw) {
+      seoChecks.push(kwConflicts > 0
+        ? { id: 'kw_unique', status: 'bad', label: '存在关键词蚕食风险', detail: '站内已有 ' + kwConflicts + ' 篇其他公开内容使用相同焦点词。' }
+        : { id: 'kw_unique', status: 'good', label: '焦点关键词站内唯一', detail: '未检测到相同焦点词冲突。' });
+    }
+
+    if (!effectiveTitle) seoChecks.push({ id: 'title_len', status: 'bad', label: '缺少 SEO 标题', detail: '请填写标题。' });
+    else if (titlePx < 220) seoChecks.push({ id: 'title_len', status: 'warn', label: '标题宽度偏短', detail: '约 ' + titlePx + 'px（推荐 280-580px）。' });
+    else if (titlePx > 600) seoChecks.push({ id: 'title_len', status: 'warn', label: '标题可能被截断', detail: '约 ' + titlePx + 'px（桌面端建议 ≤ 600px）。' });
+    else seoChecks.push({ id: 'title_len', status: 'good', label: '标题宽度理想', detail: '约 ' + titlePx + 'px。' });
+
+    if (focusKw) {
+      var inT = effectiveTitle.toLowerCase().indexOf(focusKw) !== -1;
+      seoChecks.push({ id: 'kw_title', status: inT ? 'good' : 'bad', label: inT ? 'SEO 标题包含焦点词' : 'SEO 标题缺少焦点词', detail: inT ? '相关性良好。' : '建议将焦点词放入标题前半部分。' });
+    }
+
+    if (!seoDescRaw) seoChecks.push({ id: 'desc_len', status: 'warn', label: '未填写 Meta 描述', detail: '留空将自动截取正文摘要。' });
+    else if (descPx < 360) seoChecks.push({ id: 'desc_len', status: 'warn', label: 'Meta 描述偏短', detail: '约 ' + descPx + 'px（建议 520-920px）。' });
+    else if (descPx > 960) seoChecks.push({ id: 'desc_len', status: 'warn', label: 'Meta 描述可能被截断', detail: '约 ' + descPx + 'px（建议 ≤ 960px）。' });
+    else seoChecks.push({ id: 'desc_len', status: 'good', label: 'Meta 描述长度理想', detail: '约 ' + descPx + 'px。' });
+
+    if (focusKw && seoDescRaw) {
+      var inD = seoDescRaw.toLowerCase().indexOf(focusKw) !== -1;
+      seoChecks.push({ id: 'kw_desc', status: inD ? 'good' : 'warn', label: inD ? 'Meta 描述包含焦点词' : 'Meta 描述不含焦点词', detail: inD ? '搜索结果可高亮匹配词。' : '建议在摘要中自然融入一次焦点词。' });
+    }
+
+    var minUnits = isCorner ? 800 : 350;
+    if (units < 150) seoChecks.push({ id: 'word_count', status: 'bad', label: '正文内容过短（薄内容风险）', detail: '约 ' + units + ' 字/词。' });
+    else if (units < minUnits) seoChecks.push({ id: 'word_count', status: 'warn', label: '正文偏短', detail: '约 ' + units + ' 字/词（建议 ≥ ' + minUnits + '）。' });
+    else seoChecks.push({ id: 'word_count', status: 'good', label: '正文篇幅充足', detail: '约 ' + units + ' 字/词。' });
+
+    if (focusKw) {
+      var inIntro = plain.slice(0, 160).toLowerCase().indexOf(focusKw) !== -1;
+      seoChecks.push({ id: 'kw_intro', status: inIntro ? 'good' : 'warn', label: inIntro ? '首段前部出现焦点词' : '首段未出现焦点词', detail: inIntro ? '开篇主题明确。' : '建议在前 150 字内自然提及。' });
+      var hits = plainLower.split(focusKw).length - 1;
+      var kwUnits = Math.max(1, countUnits(focusKw));
+      var density = units > 0 ? ((hits * kwUnits) / units) * 100 : 0;
+      if (hits === 0) seoChecks.push({ id: 'kw_density', status: 'bad', label: '正文未出现焦点词', detail: '出现 0 次。' });
+      else if (density < 0.4) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词密度偏低', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
+      else if (density > 3.5) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词密度偏高', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%），注意自然表达。' });
+      else seoChecks.push({ id: 'kw_density', status: 'good', label: '关键词密度合理', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
+
+      if (slug) {
+        var slugHit = slug.toLowerCase().indexOf(focusKw) !== -1;
+        seoChecks.push({ id: 'kw_slug', status: slugHit ? 'good' : 'warn', label: slugHit ? 'URL 别名包含焦点词' : 'URL 别名不含焦点词（中文关键词可使用英文语义别名）', detail: '当前别名：' + slug });
+      }
+    }
+
+    var images = extractImages(rawText);
+    if (images.length === 0) seoChecks.push({ id: 'img_alt', status: 'warn', label: '正文暂无配图', detail: '配图有助阅读体验与多模态收录。' });
+    else {
+      var emptyAlts = images.filter(function (a) { return String(a || '').trim() === ''; }).length;
+      seoChecks.push(emptyAlts > 0
+        ? { id: 'img_alt', status: 'warn', label: '部分图片缺少 Alt 文本', detail: emptyAlts + ' / ' + images.length + ' 张未填替代文本。' }
+        : { id: 'img_alt', status: 'good', label: '所有图片均含 Alt 文本', detail: '共 ' + images.length + ' 张。' });
+    }
+
+    var lnk = countLinks(rawText, siteUrl);
+    seoChecks.push({ id: 'internal_links', status: lnk.internal > 0 ? 'good' : 'warn', label: lnk.internal > 0 ? '包含站内链接' : '缺少站内链接', detail: '检测约 ' + lnk.internal + ' 条。' });
+    seoChecks.push({ id: 'external_links', status: lnk.external > 0 ? 'good' : 'warn', label: lnk.external > 0 ? '包含外部权威引用' : '缺少外部来源引用', detail: '检测约 ' + lnk.external + ' 条。' });
+
+    // Readability & GEO Checks
+    var bodyNoCode = rawText.replace(/```[\s\S]*?```/g, '\n').replace(/^<!--markdown-->/, '');
+    var readChecks = [];
+    var hCount = (bodyNoCode.match(/^(?:[ \t]*#{2,4}[ \t]+\S|<h[2-4]\b[^>]*>)/gim) || []).length;
+    if (units >= 350 && hCount === 0) readChecks.push({ id: 'subheadings', status: 'bad', label: '缺少二级/三级小标题', detail: '长文缺少 H2/H3 分层。' });
+    else if (units >= 600 && units / Math.max(1, hCount) > 450) readChecks.push({ id: 'subheadings', status: 'warn', label: '小标题分布偏稀', detail: '共 ' + hCount + ' 个小标题。' });
+    else readChecks.push({ id: 'subheadings', status: 'good', label: '标题层级结构清晰', detail: '检测到 ' + hCount + ' 个 H2-H4 小标题。' });
+
+    var paras = bodyNoCode.split(/\r?\n\s*\r?\n/).map(function (b) { return b.trim(); }).filter(function (b) {
+      return b && !/^(?:#{1,6}\s|>|\||[-*+]\s|\d+\.\s)/.test(b);
+    }).map(toPlain).filter(function (p) { return countUnits(p) >= 5; });
+    var longParas = paras.filter(function (p) { return countUnits(p) > 160; }).length;
+    if (longParas > 0) readChecks.push({ id: 'para_len', status: 'warn', label: '存在过长段落', detail: longParas + ' 段超过 160 字/词。' });
+    else if (paras.length > 0) readChecks.push({ id: 'para_len', status: 'good', label: '段落长度舒适', detail: '无压抑的长文字墙。' });
+
+    var sents = plain.split(/[。！？!?]+|\.(?:\s+|$)/).map(function (s) { return s.trim(); }).filter(function (s) { return countUnits(s) >= 4; });
+    var longSents = sents.filter(function (s) { return countUnits(s) > 55; }).length;
+    var sRatio = sents.length ? (longSents / sents.length) * 100 : 0;
+    if (sents.length >= 3 && sRatio > 25) readChecks.push({ id: 'sent_len', status: 'warn', label: '超长句比例偏高', detail: Math.round(sRatio) + '% 句子超过 55 字/词。' });
+    else if (sents.length > 0) readChecks.push({ id: 'sent_len', status: 'good', label: '句子长短适中', detail: '长句占比 ' + Math.round(sRatio) + '%。' });
+
+    var transHits = sents.filter(function (s) {
+      for (var i = 0; i < TRANS_ZH.length; i++) if (s.indexOf(TRANS_ZH[i]) !== -1) return true;
+      var lw = s.toLowerCase();
+      for (var j = 0; j < TRANS_EN.length; j++) if (new RegExp('\\b' + TRANS_EN[j].replace(/\s+/g, '\\s+') + '\\b').test(lw)) return true;
+      return false;
+    }).length;
+    var tRatio = sents.length ? (transHits / sents.length) * 100 : 0;
+    if (sents.length >= 4 && tRatio < 15) readChecks.push({ id: 'transitions', status: 'warn', label: '逻辑过渡词偏少', detail: '仅约 ' + Math.round(tRatio) + '% 句子含衔接词。' });
+    else if (sents.length >= 4) readChecks.push({ id: 'transitions', status: 'good', label: '逻辑连接自然', detail: '约 ' + Math.round(tRatio) + '% 句子含衔接词。' });
+
+    var firstUnits = paras.length ? countUnits(paras[0]) : 0;
+    readChecks.push(firstUnits >= 30 && firstUnits <= 170
+      ? { id: 'geo_lead', status: 'good', label: 'GEO：开篇信息密度良好', detail: '首段适合作为 AI 搜索独立引用块。' }
+      : { id: 'geo_lead', status: 'warn', label: 'GEO：建议优化首段直答', detail: '建议首段 40-150 字直接给出结论或定义。' });
+
+    var hasStruct = /^(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|[ \t]*\|.+\|)/m.test(bodyNoCode) || /<(?:ul|ol|table)\b/i.test(bodyNoCode);
+    readChecks.push({ id: 'geo_struct', status: hasStruct ? 'good' : 'warn', label: hasStruct ? 'GEO：包含列表或对比表格' : 'GEO：缺少列表或对比表格', detail: hasStruct ? '便于引擎提取结构化要点。' : '建议增加步骤列表或对比表格。' });
+
+    return {
+      effectiveTitle: effectiveTitle,
+      plain: plain,
+      wordCount: units,
+      titlePx: titlePx,
+      descPx: pixelWidth(seoDescRaw, false),
+      seoScore: scoreChecks(seoChecks),
+      readabilityScore: scoreChecks(readChecks),
+      seoChecks: seoChecks,
+      readabilityChecks: readChecks
+    };
+  }
+
+  var rootScope = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null);
+  if (rootScope) {
+    rootScope.__SEOKIT_ANALYZE__ = analyzeInput;
+  }
+
+  if (typeof document === 'undefined') return;
+  var box = document.getElementById('seokit-metabox');
+  if (!box) return;
+
+  var cfg = {};
+  try {
+    cfg = JSON.parse(box.getAttribute('data-seokit-config') || '{}');
+  } catch (e) {
+    cfg = {};
+  }
+
+  var elTitle = document.getElementById('title');
+  var elText = document.getElementById('text');
+  var elSlug = document.getElementById('slug');
+  var elFocus = document.getElementById('seokit-focus-kw');
+  var elSeoTitle = document.getElementById('seokit-seo-title');
+  var elSeoDesc = document.getElementById('seokit-seo-desc');
+  var elOgTitle = document.getElementById('seokit-og-title');
+  var elOgDesc = document.getElementById('seokit-og-desc');
+  var elOgImg = document.getElementById('seokit-og-image');
+  var elCanonical = document.getElementById('seokit-canonical');
+  var elSitemapExclude = document.getElementById('seokit-sitemap-exclude');
+  var elCornerHidden = document.getElementById('seokit-cornerstone');
+  var elCornerSide = document.getElementById('seokit-side-cornerstone');
+  var elSerpPreview = document.getElementById('seokit-serp-preview');
+  var elKwConflict = document.getElementById('seokit-kw-conflict');
+  var kwConflictCount = 0;
+
+  function dotBucket(score) {
+    if (score >= 75) return 'good';
+    if (score >= 45) return 'warn';
+    return 'bad';
   }
 
   function renderCheckList(container, checks) {
@@ -199,45 +425,35 @@
     return '';
   }
 
-  function countLinks(raw) {
-    var urls = [];
-    var m;
-    var reMd = /(^|[^!])\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
-    while ((m = reMd.exec(raw)) !== null) urls.push(m[2]);
-    var reHtml = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
-    while ((m = reHtml.exec(raw)) !== null) urls.push(m[1]);
-    var siteHost = '';
-    try { siteHost = cfg.siteUrl ? new URL(cfg.siteUrl).hostname.toLowerCase() : ''; } catch (e) {}
-    var internal = 0, external = 0;
-    urls.forEach(function (u) {
-      u = String(u || '').trim();
-      if (!u || u[0] === '#') return;
-      if (u[0] === '/' && u[1] !== '/') { internal++; return; }
-      try {
-        var h = new URL(u).hostname.toLowerCase();
-        if (siteHost && h === siteHost) internal++;
-        else external++;
-      } catch (e) {}
-    });
-    return { internal: internal, external: external };
-  }
-
   function runAnalysis() {
     var rawPostTitle = elTitle ? elTitle.value.trim() : '';
     var rawText = elText ? elText.value : '';
     var slug = elSlug ? elSlug.value.trim() : '';
     var focusKw = elFocus ? elFocus.value.replace(/\s+/g, ' ').trim().toLowerCase() : '';
     var seoTitleRaw = elSeoTitle ? elSeoTitle.value.trim() : '';
-    var effectiveTitle = seoTitleRaw ? resolveVars(seoTitleRaw, rawPostTitle) : resolveVars(cfg.defaultTitleTemplate || '%%title%% %%sep%% %%sitename%%', rawPostTitle);
     var seoDescRaw = elSeoDesc ? elSeoDesc.value.trim() : '';
-    var plain = toPlain(rawText);
-    var plainLower = plain.toLowerCase();
+
+    var result = analyzeInput({
+      title: rawPostTitle,
+      seo_title: seoTitleRaw,
+      seo_desc: seoDescRaw,
+      slug: slug,
+      text: rawText,
+      focus_kw: focusKw,
+      is_cornerstone: elCornerHidden && elCornerHidden.value === '1' ? 1 : 0,
+      site_url: cfg.siteUrl || '',
+      kw_conflicts: kwConflictCount,
+      default_title_template: cfg.defaultTitleTemplate || '%%title%% %%sep%% %%sitename%%',
+      site_name: cfg.siteName || '',
+      site_desc: cfg.siteDesc || '',
+      sep: cfg.sep || '-'
+    });
+
+    var effectiveTitle = result.effectiveTitle;
+    var plain = result.plain;
     var autoExcerpt = plain.length > 155 ? plain.slice(0, 154) + '…' : plain;
     var effectiveDesc = seoDescRaw || autoExcerpt || (cfg.siteDesc || '');
-    var units = countUnits(plain);
-    var isCorner = elCornerHidden && elCornerHidden.value === '1';
-
-    var titlePx = pixelWidth(effectiveTitle, true);
+    var titlePx = result.titlePx;
     var descPx = pixelWidth(seoDescRaw || autoExcerpt, false);
     var titlePxEl = document.getElementById('seokit-title-px');
     var descPxEl = document.getElementById('seokit-desc-px');
@@ -274,113 +490,10 @@
       }
     }
 
-    // SEO Checks
-    var seoChecks = [];
-    if (!focusKw) seoChecks.push({ status: 'warn', label: '未设置焦点关键词', detail: '填写 1 个核心主题词以开启覆盖检查。' });
-    else if (focusKw.length > 40) seoChecks.push({ status: 'warn', label: '焦点关键词偏长', detail: '建议精简至 2-12 个字。' });
-    else seoChecks.push({ status: 'good', label: '已设置焦点关键词', detail: '当前：' + focusKw });
-
-    if (focusKw) {
-      seoChecks.push(kwConflictCount > 0
-        ? { status: 'bad', label: '存在关键词蚕食风险', detail: '站内已有 ' + kwConflictCount + ' 篇其他公开内容使用相同焦点词。' }
-        : { status: 'good', label: '焦点关键词站内唯一', detail: '未检测到相同焦点词冲突。' });
-    }
-
-    if (!effectiveTitle) seoChecks.push({ status: 'bad', label: '缺少 SEO 标题', detail: '请填写标题。' });
-    else if (titlePx < 220) seoChecks.push({ status: 'warn', label: '标题宽度偏短', detail: '约 ' + titlePx + 'px（推荐 280-580px）。' });
-    else if (titlePx > 600) seoChecks.push({ status: 'warn', label: '标题可能被截断', detail: '约 ' + titlePx + 'px（桌面端建议 ≤ 600px）。' });
-    else seoChecks.push({ status: 'good', label: '标题宽度理想', detail: '约 ' + titlePx + 'px。' });
-
-    if (focusKw) {
-      var inT = effectiveTitle.toLowerCase().indexOf(focusKw) !== -1;
-      seoChecks.push({ status: inT ? 'good' : 'bad', label: inT ? 'SEO 标题包含焦点词' : 'SEO 标题缺少焦点词', detail: inT ? '相关性良好。' : '建议将焦点词放入标题前半部分。' });
-    }
-
-    if (!seoDescRaw) seoChecks.push({ status: 'warn', label: '未填写 Meta 描述', detail: '留空将自动截取正文摘要。' });
-    else if (descPx < 360) seoChecks.push({ status: 'warn', label: 'Meta 描述偏短', detail: '约 ' + descPx + 'px（建议 520-920px）。' });
-    else if (descPx > 960) seoChecks.push({ status: 'warn', label: 'Meta 描述可能被截断', detail: '约 ' + descPx + 'px（建议 ≤ 960px）。' });
-    else seoChecks.push({ status: 'good', label: 'Meta 描述长度理想', detail: '约 ' + descPx + 'px。' });
-
-    if (focusKw && seoDescRaw) {
-      var inD = seoDescRaw.toLowerCase().indexOf(focusKw) !== -1;
-      seoChecks.push({ status: inD ? 'good' : 'warn', label: inD ? 'Meta 描述包含焦点词' : 'Meta 描述不含焦点词', detail: inD ? '搜索结果可高亮匹配词。' : '建议在摘要中自然融入一次焦点词。' });
-    }
-
-    var minUnits = isCorner ? 800 : 350;
-    if (units < 150) seoChecks.push({ status: 'bad', label: '正文内容过短（薄内容风险）', detail: '约 ' + units + ' 字/词。' });
-    else if (units < minUnits) seoChecks.push({ status: 'warn', label: '正文偏短', detail: '约 ' + units + ' 字/词（建议 ≥ ' + minUnits + '）。' });
-    else seoChecks.push({ status: 'good', label: '正文篇幅充足', detail: '约 ' + units + ' 字/词。' });
-
-    if (focusKw) {
-      var inIntro = plainLower.slice(0, 160).indexOf(focusKw) !== -1;
-      seoChecks.push({ status: inIntro ? 'good' : 'warn', label: inIntro ? '首段前部出现焦点词' : '首段未出现焦点词', detail: inIntro ? '开篇主题明确。' : '建议在前 150 字内自然提及。' });
-      var hits = plainLower.split(focusKw).length - 1;
-      var kwUnits = Math.max(1, countUnits(focusKw));
-      var density = units > 0 ? ((hits * kwUnits) / units) * 100 : 0;
-      if (hits === 0) seoChecks.push({ status: 'bad', label: '正文未出现焦点词', detail: '出现 0 次。' });
-      else if (density < 0.4) seoChecks.push({ status: 'warn', label: '关键词密度偏低', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
-      else if (density > 3.5) seoChecks.push({ status: 'warn', label: '关键词密度偏高', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%），注意自然表达。' });
-      else seoChecks.push({ status: 'good', label: '关键词密度合理', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
-    }
-
-    var imgMatches = rawText.match(/!\[([^\]]*)\]\([^)]+\)/g) || [];
-    if (imgMatches.length === 0) seoChecks.push({ status: 'warn', label: '正文暂无 Markdown 配图', detail: '配图有助阅读体验与多模态收录。' });
-    else {
-      var emptyAlts = imgMatches.filter(function (s) { return /^!\[\s*\]/.test(s); }).length;
-      seoChecks.push(emptyAlts > 0
-        ? { status: 'warn', label: '部分图片缺少 Alt 文本', detail: emptyAlts + ' / ' + imgMatches.length + ' 张未填替代文本。' }
-        : { status: 'good', label: '图片均包含 Alt 文本', detail: '共 ' + imgMatches.length + ' 张。' });
-    }
-
-    var lnk = countLinks(rawText);
-    seoChecks.push({ status: lnk.internal > 0 ? 'good' : 'warn', label: lnk.internal > 0 ? '包含站内链接' : '缺少站内链接', detail: '检测约 ' + lnk.internal + ' 条。' });
-    seoChecks.push({ status: lnk.external > 0 ? 'good' : 'warn', label: lnk.external > 0 ? '包含外部权威引用' : '缺少外部来源引用', detail: '检测约 ' + lnk.external + ' 条。' });
-
-    // Readability & GEO Checks
-    var bodyNoCode = rawText.replace(/^<!--markdown-->/, '').replace(/```[\s\S]*?```/g, '\n');
-    var readChecks = [];
-    var hCount = (bodyNoCode.match(/^(?:[ \t]*#{2,4}[ \t]+\S|<h[2-4]\b[^>]*>)/gim) || []).length;
-    if (units >= 350 && hCount === 0) readChecks.push({ status: 'bad', label: '缺少二级/三级小标题', detail: '长文缺少 H2/H3 分层。' });
-    else if (units >= 600 && units / Math.max(1, hCount) > 450) readChecks.push({ status: 'warn', label: '小标题分布偏稀', detail: '共 ' + hCount + ' 个小标题。' });
-    else readChecks.push({ status: 'good', label: '标题层级结构清晰', detail: '检测到 ' + hCount + ' 个 H2-H4 小标题。' });
-
-    var paras = bodyNoCode.split(/\r?\n\s*\r?\n/).map(function (b) { return b.trim(); }).filter(function (b) {
-      return b && !/^(?:#{1,6}\s|>|\||[-*+]\s|\d+\.\s)/.test(b);
-    }).map(toPlain).filter(function (p) { return countUnits(p) >= 5; });
-    var longParas = paras.filter(function (p) { return countUnits(p) > 160; }).length;
-    if (longParas > 0) readChecks.push({ status: 'warn', label: '存在过长段落', detail: longParas + ' 段超过 160 字/词。' });
-    else if (paras.length > 0) readChecks.push({ status: 'good', label: '段落长度舒适', detail: '无压抑的长文字墙。' });
-
-    var sents = plain.split(/[。！？!?]+|\.(?:\s+|$)/).map(function (s) { return s.trim(); }).filter(function (s) { return countUnits(s) >= 4; });
-    var longSents = sents.filter(function (s) { return countUnits(s) > 55; }).length;
-    var sRatio = sents.length ? (longSents / sents.length) * 100 : 0;
-    if (sents.length >= 3 && sRatio > 25) readChecks.push({ status: 'warn', label: '超长句比例偏高', detail: Math.round(sRatio) + '% 句子超过 55 字/词。' });
-    else if (sents.length > 0) readChecks.push({ status: 'good', label: '句子长短适中', detail: '长句占比 ' + Math.round(sRatio) + '%。' });
-
-    var transHits = sents.filter(function (s) {
-      for (var i = 0; i < TRANS_ZH.length; i++) if (s.indexOf(TRANS_ZH[i]) !== -1) return true;
-      var lw = s.toLowerCase();
-      for (var j = 0; j < TRANS_EN.length; j++) if (new RegExp('\\b' + TRANS_EN[j].replace(/\s+/g, '\\s+') + '\\b').test(lw)) return true;
-      return false;
-    }).length;
-    var tRatio = sents.length ? (transHits / sents.length) * 100 : 0;
-    if (sents.length >= 4 && tRatio < 15) readChecks.push({ status: 'warn', label: '逻辑过渡词偏少', detail: '仅约 ' + Math.round(tRatio) + '% 句子含衔接词。' });
-    else if (sents.length >= 4) readChecks.push({ status: 'good', label: '逻辑连接自然', detail: '约 ' + Math.round(tRatio) + '% 句子含衔接词。' });
-
-    var firstUnits = paras.length ? countUnits(paras[0]) : 0;
-    readChecks.push(firstUnits >= 30 && firstUnits <= 170
-      ? { status: 'good', label: 'GEO：开篇信息密度良好', detail: '首段适合作为 AI 搜索独立引用块。' }
-      : { status: 'warn', label: 'GEO：建议优化首段直答', detail: '建议首段 40-150 字直接给出结论或定义。' });
-
-    var hasStruct = /^(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|[ \t]*\|.+\|)/m.test(bodyNoCode) || /<(?:ul|ol|table)\b/i.test(bodyNoCode);
-    readChecks.push({ status: hasStruct ? 'good' : 'warn', label: hasStruct ? 'GEO：包含列表或对比表格' : 'GEO：缺少列表或对比表格', detail: hasStruct ? '便于引擎提取结构化要点。' : '建议增加步骤列表或对比表格。' });
-
-    var seoScore = scoreChecks(seoChecks);
-    var readScore = scoreChecks(readChecks);
-    updateScoreUI('seo', seoScore);
-    updateScoreUI('read', readScore);
-    renderCheckList(document.getElementById('seokit-seo-checks'), seoChecks);
-    renderCheckList(document.getElementById('seokit-read-checks'), readChecks);
+    updateScoreUI('seo', result.seoScore);
+    updateScoreUI('read', result.readabilityScore);
+    renderCheckList(document.getElementById('seokit-seo-checks'), result.seoChecks);
+    renderCheckList(document.getElementById('seokit-read-checks'), result.readabilityChecks);
   }
 
   function updateScoreUI(kind, score) {

@@ -456,6 +456,8 @@ final class AdminAction extends Widget implements ActionInterface
             $mergedMeta = array_merge($before, $patch);
             $focusKw = (string) ($mergedMeta['focus_kw'] ?? '');
             $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
+            $config = ConfigManager::load($options);
+            $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
             $analysis = ContentAnalyzer::analyze([
                 'title' => (string) ($row['title'] ?? ''),
                 'seo_title' => (string) ($mergedMeta['seo_title'] ?? ''),
@@ -465,7 +467,11 @@ final class AdminAction extends Widget implements ActionInterface
                 'focus_kw' => $focusKw,
                 'is_cornerstone' => (int) ($mergedMeta['is_cornerstone'] ?? 0),
                 'site_url' => $siteUrl,
-                'kw_conflicts' => $conflicts
+                'kw_conflicts' => $conflicts,
+                'default_title_template' => (string) ($config[$tplKey] ?? ''),
+                'site_name' => (string) $options->title,
+                'site_desc' => (string) $options->description,
+                'sep' => (string) ($config['titleSeparator'] ?? '-')
             ]);
             $patch['seo_score'] = $analysis['seoScore'];
             $patch['readability_score'] = $analysis['readabilityScore'];
@@ -810,6 +816,8 @@ final class AdminAction extends Widget implements ActionInterface
             $focusKw = (string) $existing['focus_kw'];
             $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
 
+            $config = ConfigManager::load($options);
+            $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
             $analysis = ContentAnalyzer::analyze([
                 'title' => (string) ($row['title'] ?? ''),
                 'seo_title' => (string) $existing['seo_title'],
@@ -819,7 +827,11 @@ final class AdminAction extends Widget implements ActionInterface
                 'focus_kw' => $focusKw,
                 'is_cornerstone' => (int) $existing['is_cornerstone'],
                 'site_url' => $siteUrl,
-                'kw_conflicts' => $conflicts
+                'kw_conflicts' => $conflicts,
+                'default_title_template' => (string) ($config[$tplKey] ?? ''),
+                'site_name' => (string) $options->title,
+                'site_desc' => (string) $options->description,
+                'sep' => (string) ($config['titleSeparator'] ?? '-')
             ]);
 
             MetaRepository::upsert($db, $type, $cid, [

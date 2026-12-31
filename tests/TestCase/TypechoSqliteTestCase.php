@@ -21,6 +21,9 @@ abstract class TypechoSqliteTestCase extends TestCase
     protected Db $db;
 
     /** @var string */
+    protected string $dbAdapter = 'Pdo_SQLite';
+
+    /** @var string */
     private string $baseTmp = '';
 
     /** @var string */
@@ -43,22 +46,40 @@ abstract class TypechoSqliteTestCase extends TestCase
         Response::getInstance()->clean();
         Request::getInstance()->endSandbox();
 
-        $this->baseTmp = (string) tempnam(sys_get_temp_dir(), 'te-seokit-db-');
-        $this->dbFile = $this->baseTmp . '.db';
+        $adapterEnv = getenv('SEOKIT_TEST_DB_ADAPTER');
+        $this->dbAdapter = is_string($adapterEnv) && $adapterEnv !== '' ? $adapterEnv : 'Pdo_SQLite';
 
-        $this->db = new Db('Pdo_SQLite', 'typecho_');
-        $this->db->addServer(['file' => $this->dbFile], Db::READ | Db::WRITE);
+        $this->db = new Db($this->dbAdapter, 'typecho_');
+        if ($this->dbAdapter === 'Pdo_SQLite') {
+            $this->baseTmp = (string) tempnam(sys_get_temp_dir(), 'te-seokit-db-');
+            $this->dbFile = $this->baseTmp . '.db';
+            $this->db->addServer(['file' => $this->dbFile], Db::READ | Db::WRITE);
+        } else {
+            $host = $this->envOrDefault('SEOKIT_TEST_DB_HOST', '127.0.0.1');
+            $defaultPort = $this->dbAdapter === 'Pdo_Pgsql' ? 5432 : 3306;
+            $portEnv = getenv('SEOKIT_TEST_DB_PORT');
+            $port = is_string($portEnv) && is_numeric($portEnv) ? (int) $portEnv : $defaultPort;
+            $user = $this->envOrDefault('SEOKIT_TEST_DB_USER', 'seokit_test');
+            $pass = getenv('SEOKIT_TEST_DB_PASS');
+            $name = $this->envOrDefault('SEOKIT_TEST_DB_NAME', 'seokit_test');
+            $serverCfg = [
+                'host' => $host,
+                'port' => $port,
+                'user' => $user,
+                'password' => is_string($pass) ? $pass : '',
+                'database' => $name,
+                'charset' => $this->dbAdapter === 'Pdo_Pgsql' ? 'utf8' : 'utf8mb4'
+            ];
+            if ($this->dbAdapter === 'Pdo_Mysql') {
+                $serverCfg['engine'] = 'InnoDB';
+            }
+            $this->db->addServer($serverCfg, Db::READ | Db::WRITE);
+        }
         Db::set($this->db);
 
-        $schemaSql = (string) file_get_contents(__TYPECHO_ROOT_DIR__ . '/install/SQLite.sql');
-        foreach (explode(';', $schemaSql) as $statement) {
-            $statement = trim($statement, " \f\n\r\t\v\x00");
-            if ($statement !== '') {
-                $this->db->query($statement, Db::WRITE);
-            }
-        }
-
+        $this->prepareSchema();
         $this->seedDefaultOptions();
+        DatabaseMigrator::resetSchemaCheckCache();
         DatabaseMigrator::migrate($this->db);
     }
 
@@ -70,8 +91,14 @@ abstract class TypechoSqliteTestCase extends TestCase
         Request::getInstance()->endSandbox();
         $this->db->flushPool();
 
-        @unlink($this->dbFile);
-        @unlink($this->baseTmp);
+        if ($this->dbAdapter === 'Pdo_SQLite') {
+            if ($this->dbFile !== '') {
+                @unlink($this->dbFile);
+            }
+            if ($this->baseTmp !== '') {
+                @unlink($this->baseTmp);
+            }
+        }
 
         parent::tearDown();
     }
@@ -208,7 +235,12 @@ abstract class TypechoSqliteTestCase extends TestCase
             'parent' => 0
         ];
 
-        return (int) $this->db->query($this->db->insert('table.contents')->rows(array_merge($defaults, $row)));
+        $id = (int) $this->db->query($this->db->insert('table.contents')->rows(array_merge($defaults, $row)));
+        if ($this->dbAdapter === 'Pdo_Pgsql' && isset($row['cid'])) {
+            $this->syncPgSequence('typecho_contents_seq', 'typecho_contents', 'cid');
+        }
+
+        return $id;
     }
 
     /**
@@ -229,7 +261,12 @@ abstract class TypechoSqliteTestCase extends TestCase
             'authCode' => bin2hex(random_bytes(16))
         ];
 
-        return (int) $this->db->query($this->db->insert('table.users')->rows(array_merge($defaults, $row)));
+        $id = (int) $this->db->query($this->db->insert('table.users')->rows(array_merge($defaults, $row)));
+        if ($this->dbAdapter === 'Pdo_Pgsql' && isset($row['uid'])) {
+            $this->syncPgSequence('typecho_users_seq', 'typecho_users', 'uid');
+        }
+
+        return $id;
     }
 
     /**
@@ -247,11 +284,115 @@ abstract class TypechoSqliteTestCase extends TestCase
             'parent' => 0
         ];
 
-        return (int) $this->db->query($this->db->insert('table.metas')->rows(array_merge($defaults, $row)));
+        $id = (int) $this->db->query($this->db->insert('table.metas')->rows(array_merge($defaults, $row)));
+        if ($this->dbAdapter === 'Pdo_Pgsql' && isset($row['mid'])) {
+            $this->syncPgSequence('typecho_metas_seq', 'typecho_metas', 'mid');
+        }
+
+        return $id;
     }
 
     protected function attachMeta(int $cid, int $mid): void
     {
         $this->db->query($this->db->insert('table.relationships')->rows(['cid' => $cid, 'mid' => $mid]));
+    }
+
+    private function prepareSchema(): void
+    {
+        $coreTables = ['comments', 'contents', 'fields', 'metas', 'options', 'relationships', 'users'];
+
+        if ($this->dbAdapter === 'Pdo_SQLite') {
+            $schemaSql = (string) file_get_contents(__TYPECHO_ROOT_DIR__ . '/install/SQLite.sql');
+            $this->execSqlStatements($schemaSql);
+
+            return;
+        }
+
+        if ($this->dbAdapter === 'Pdo_Mysql') {
+            $existing = $this->db->fetchRow($this->db->query("SHOW TABLES LIKE 'typecho_contents'", Db::WRITE));
+            if (is_array($existing) && $existing !== []) {
+                $this->db->query('SET FOREIGN_KEY_CHECKS = 0', Db::WRITE);
+                foreach (array_merge($coreTables, DatabaseMigrator::ALL_TABLES) as $tbl) {
+                    $full = 'typecho_' . $tbl;
+                    $row = $this->db->fetchRow($this->db->query("SHOW TABLES LIKE '{$full}'", Db::WRITE));
+                    if (is_array($row) && $row !== []) {
+                        $this->db->query("TRUNCATE TABLE `{$full}`", Db::WRITE);
+                    }
+                }
+                $this->db->query('SET FOREIGN_KEY_CHECKS = 1', Db::WRITE);
+
+                return;
+            }
+
+            $schemaSql = (string) file_get_contents(__TYPECHO_ROOT_DIR__ . '/install/Mysql.sql');
+            $schemaSql = str_replace(['%engine%', '%charset%'], ['InnoDB', 'utf8mb4'], $schemaSql);
+            $this->execSqlStatements($schemaSql);
+
+            return;
+        }
+
+        // PostgreSQL (Typecho uses explicit typecho_*_seq sequences rather than SERIAL/OWNED BY).
+        $reg = $this->db->fetchRow($this->db->query("SELECT to_regclass('public.typecho_contents') AS t", Db::WRITE));
+        if (is_array($reg) && ($reg['t'] ?? null) !== null) {
+            $present = [];
+            foreach (array_merge($coreTables, DatabaseMigrator::ALL_TABLES) as $tbl) {
+                $full = 'typecho_' . $tbl;
+                $check = $this->db->fetchRow($this->db->query("SELECT to_regclass('public.{$full}') AS t", Db::WRITE));
+                if (is_array($check) && ($check['t'] ?? null) !== null) {
+                    $present[] = '"' . $full . '"';
+                }
+            }
+            if ($present !== []) {
+                $this->db->query('TRUNCATE TABLE ' . implode(', ', $present) . ' CASCADE', Db::WRITE);
+            }
+            foreach ([
+                'typecho_comments_seq',
+                'typecho_contents_seq',
+                'typecho_metas_seq',
+                'typecho_users_seq'
+            ] as $seq) {
+                $this->db->query("ALTER SEQUENCE \"{$seq}\" RESTART WITH 1", Db::WRITE);
+            }
+
+            return;
+        }
+
+        $schemaSql = (string) file_get_contents(__TYPECHO_ROOT_DIR__ . '/install/Pgsql.sql');
+        $this->execSqlStatements($schemaSql);
+    }
+
+    private function execSqlStatements(string $schemaSql): void
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $schemaSql);
+        $cleanLines = [];
+        foreach (is_array($lines) ? $lines : [] as $line) {
+            $trimmed = ltrim($line);
+            if ($trimmed === '' || strpos($trimmed, '--') === 0) {
+                continue;
+            }
+            $cleanLines[] = $line;
+        }
+        $cleanSql = implode("\n", $cleanLines);
+        foreach (explode(';', $cleanSql) as $statement) {
+            $statement = trim($statement, " \f\n\r\t\v\x00");
+            if ($statement !== '') {
+                $this->db->query($statement, Db::WRITE);
+            }
+        }
+    }
+
+    private function syncPgSequence(string $seq, string $table, string $pk): void
+    {
+        $this->db->query(
+            "SELECT setval('{$seq}', GREATEST(1, (SELECT COALESCE(MAX(\"{$pk}\"), 1) FROM \"{$table}\")), true)",
+            Db::WRITE
+        );
+    }
+
+    private function envOrDefault(string $key, string $default): string
+    {
+        $val = getenv($key);
+
+        return is_string($val) && $val !== '' ? $val : $default;
     }
 }
