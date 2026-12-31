@@ -11,21 +11,32 @@ final class HeadRewriterTest extends TestCase
 {
     public function testRewritesTitleAndDeduplicatesTagsOutsideSeokitBlock(): void
     {
-        $seokitBlock = "<!-- SEOKit -->\n"
-            . '<meta name="robots" content="index, follow" />' . "\n"
-            . '<meta name="description" content="SEOKit Desc" />' . "\n"
-            . '<link rel="canonical" href="https://example.com/post.html" />' . "\n"
-            . '<meta property="og:title" content="SEOKit OG" />' . "\n"
+        $seokitBlock =
+            "<!-- SEOKit -->\n"
+            . '<meta name="robots" content="index, follow" />'
+            . "\n"
+            . '<meta name="description" content="SEOKit Desc" />'
+            . "\n"
+            . '<link rel="canonical" href="https://example.com/post.html" />'
+            . "\n"
+            . '<meta property="og:title" content="SEOKit OG" />'
+            . "\n"
             . '<!-- /SEOKit -->';
 
-        $html = "<!doctype html><html><head>\n"
+        $html =
+            "<!doctype html><html><head>\n"
             . "<meta charset=\"utf-8\">\n"
             . "<title>Old Theme Title</title>\n"
-            . '<meta name="description" content="Theme Dup Desc" />' . "\n"
-            . '<link rel="canonical" href="https://old.example/dup" />' . "\n"
-            . '<meta property="og:title" content="Old OG" />' . "\n"
-            . '<script>var x = "<title>Keep Script</title>";</script>' . "\n"
-            . $seokitBlock . "\n"
+            . '<meta name="description" content="Theme Dup Desc" />'
+            . "\n"
+            . '<link rel="canonical" href="https://old.example/dup" />'
+            . "\n"
+            . '<meta property="og:title" content="Old OG" />'
+            . "\n"
+            . '<script>var x = "<title>Keep Script</title>";</script>'
+            . "\n"
+            . $seokitBlock
+            . "\n"
             . '</head><body><title>Body Untouched</title><p>Hello</p></body></html>';
 
         $out = HeadRewriter::rewrite($html, 'New SEO Title', '', ['Content-Type: text/html; charset=UTF-8'], true);
@@ -55,26 +66,39 @@ final class HeadRewriterTest extends TestCase
         $noClose = '<html><head><title>Old</title><body>Hi</body></html>';
         self::assertSame($noClose, HeadRewriter::rewrite($noClose, 'New', '', [], true));
 
-        $big = '<html><head><title>Old</title></head><body>' . str_repeat('a', HeadRewriter::MAX_BUFFER_BYTES + 10) . '</body></html>';
+        $big =
+            '<html><head><title>Old</title></head><body>'
+            . str_repeat('a', HeadRewriter::MAX_BUFFER_BYTES + 10)
+            . '</body></html>';
         self::assertSame($big, HeadRewriter::rewrite($big, 'New', '', [], true));
     }
 
     public function testPreservesThemeTagsForDisabledSeokitFamilies(): void
     {
         // Only robots & canonical emitted by SEOKit (Social Cards & Keywords disabled).
-        $seokitBlock = "<!-- SEOKit -->\n"
-            . '<meta name="robots" content="index, follow" />' . "\n"
-            . '<link rel="canonical" href="https://example.com/post.html" />' . "\n"
+        $seokitBlock =
+            "<!-- SEOKit -->\n"
+            . '<meta name="robots" content="index, follow" />'
+            . "\n"
+            . '<link rel="canonical" href="https://example.com/post.html" />'
+            . "\n"
             . '<!-- /SEOKit -->';
 
-        $html = "<!doctype html><html><head>\n"
+        $html =
+            "<!doctype html><html><head>\n"
             . "<title>Old</title>\n"
-            . '<link rel="canonical" href="https://dup.example/old" />' . "\n"
-            . '<meta name="robots" content="noindex" />' . "\n"
-            . '<meta name="keywords" content="theme,kw" />' . "\n"
-            . '<meta property="og:title" content="Theme OG" />' . "\n"
-            . '<meta name="twitter:card" content="summary" />' . "\n"
-            . $seokitBlock . "\n"
+            . '<link rel="canonical" href="https://dup.example/old" />'
+            . "\n"
+            . '<meta name="robots" content="noindex" />'
+            . "\n"
+            . '<meta name="keywords" content="theme,kw" />'
+            . "\n"
+            . '<meta property="og:title" content="Theme OG" />'
+            . "\n"
+            . '<meta name="twitter:card" content="summary" />'
+            . "\n"
+            . $seokitBlock
+            . "\n"
             . '</head><body></body></html>';
 
         $out = HeadRewriter::rewrite($html, 'New Title', '', ['Content-Type: text/html; charset=UTF-8'], true);

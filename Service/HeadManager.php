@@ -139,7 +139,11 @@ final class HeadManager
 
         // Typecho buffers headers in an outer ob_start callback, so inspect Response/Options directly.
         $optCt = strtolower(is_string($options->contentType) ? $options->contentType : 'text/html');
-        if ($optCt !== '' && strpos($optCt, 'text/html') === false && strpos($optCt, 'application/xhtml+xml') === false) {
+        if (
+            $optCt !== ''
+            && strpos($optCt, 'text/html') === false
+            && strpos($optCt, 'application/xhtml+xml') === false
+        ) {
             return;
         }
 
@@ -246,9 +250,12 @@ final class HeadManager
 
         if ($archiveType === 'post' || $archiveType === 'page') {
             $objectId = isset($archive->cid) ? (int) $archive->cid : 0;
-            $meta = MetaRepository::find($db, $archiveType, $objectId) ?? MetaRepository::emptyMeta($archiveType, $objectId);
+            $meta = MetaRepository::find($db, $archiveType, $objectId) ?? MetaRepository::emptyMeta(
+                $archiveType,
+                $objectId
+            );
             $fields = MetaRepository::loadContentFields($db, $objectId);
-            $isPasswordProtected = $archive->hidden || (isset($archive->password) && (string) $archive->password !== '');
+            $isPasswordProtected = $archive->hidden || isset($archive->password) && (string) $archive->password !== '';
             if (!$isPasswordProtected) {
                 $rawContent = self::fetchRawContentText($db, $objectId);
                 $attachmentImages = self::fetchImageAttachmentUrls($archive);
@@ -290,7 +297,10 @@ final class HeadManager
                 $objectId = (int) $termRow['mid'];
                 $primaryTitle = TextHelper::trim((string) $termRow['name']);
                 $termDesc = TextHelper::collapseWhitespace(strip_tags((string) ($termRow['description'] ?? '')));
-                $meta = MetaRepository::find($db, $archiveType, $objectId) ?? MetaRepository::emptyMeta($archiveType, $objectId);
+                $meta = MetaRepository::find($db, $archiveType, $objectId) ?? MetaRepository::emptyMeta(
+                    $archiveType,
+                    $objectId
+                );
                 if ($archiveType === 'category') {
                     foreach ($urlResolver->categoryTrail($objectId) as $crumb) {
                         $breadcrumbs[] = $crumb;
@@ -334,8 +344,14 @@ final class HeadManager
         if ($finalTitle === '') {
             $finalTitle = $siteName;
         }
-        if ($currentPage > 1 && strpos($customTitle !== '' ? $customTitle : $titleTemplate, '%%page%%') === false && strpos($finalTitle, '第 ' . (string) $currentPage . ' 页') === false) {
-            $finalTitle = TextHelper::collapseWhitespace($finalTitle . ' ' . $sep . ' 第 ' . (string) $currentPage . ' 页');
+        if (
+            $currentPage > 1
+            && strpos($customTitle !== '' ? $customTitle : $titleTemplate, '%%page%%') === false
+            && strpos($finalTitle, '第 ' . (string) $currentPage . ' 页') === false
+        ) {
+            $finalTitle = TextHelper::collapseWhitespace(
+                $finalTitle . ' ' . $sep . ' 第 ' . (string) $currentPage . ' 页'
+            );
         }
 
         // Description resolution
@@ -406,7 +422,8 @@ final class HeadManager
             && $objectId > 0
         ) {
             $mdRow = $db->fetchRow(
-                $db->select('cid', 'slug', 'created', 'type', 'status', 'password')
+                $db
+                    ->select('cid', 'slug', 'created', 'type', 'status', 'password')
                     ->from('table.contents')
                     ->where('cid = ?', $objectId)
                     ->limit(1)
@@ -421,10 +438,21 @@ final class HeadManager
                     }
                 }
                 $selfUrlForMd = $urlResolver->contentUrl($mdRow, $mdCatMids) ?? '';
-                if ($selfUrlForMd !== '' && EligibilityPolicy::isMarkdownEligible($mdRow, $meta, $fields, $selfUrlForMd, time(), $urlResolver)) {
+                if (
+                    $selfUrlForMd !== ''
+                    && EligibilityPolicy::isMarkdownEligible(
+                        $mdRow,
+                        $meta,
+                        $fields,
+                        $selfUrlForMd,
+                        time(),
+                        $urlResolver
+                    )
+                ) {
                     $mdUrl = $urlResolver->endpointUrl('seokit-md/' . $objectId . '.md');
                     if ($mdUrl !== null) {
-                        $tags[] = '<link rel="alternate" type="text/markdown" href="' . TextHelper::escHtml($mdUrl) . '" />';
+                        $tags[] =
+                            '<link rel="alternate" type="text/markdown" href="' . TextHelper::escHtml($mdUrl) . '" />';
                     }
                 }
             }
@@ -442,9 +470,13 @@ final class HeadManager
                 $urlResolver
             );
             $socialTags = SocialCardBuilder::buildTags([
-                'og_type' => ($archiveType === 'post' || $archiveType === 'page') ? 'article' : 'website',
-                'og_title' => TextHelper::trim((string) $meta['og_title']) !== '' ? (string) $meta['og_title'] : $finalTitle,
-                'og_desc' => TextHelper::trim((string) $meta['og_desc']) !== '' ? (string) $meta['og_desc'] : $finalDesc,
+                'og_type' => $archiveType === 'post' || $archiveType === 'page' ? 'article' : 'website',
+                'og_title' => TextHelper::trim((string) $meta['og_title']) !== ''
+                    ? (string) $meta['og_title']
+                    : $finalTitle,
+                'og_desc' => TextHelper::trim((string) $meta['og_desc']) !== ''
+                    ? (string) $meta['og_desc']
+                    : $finalDesc,
                 'url' => $canonicalUrl !== '' ? $canonicalUrl : ($siteUrl !== '' ? $siteUrl . '/' : ''),
                 'site_name' => $siteName,
                 'og_image' => $coverImage,
@@ -462,10 +494,14 @@ final class HeadManager
         // Connected Schema.org @graph
         if ((int) $config['enableSchema'] === 1 && !$isPasswordProtected && $archiveType !== '404' && $siteUrl !== '') {
             $sameAsRaw = (string) $config['sameAsLinks'];
-            $sameAs = $sameAsRaw !== '' ? array_values(array_filter(explode("\n", $sameAsRaw), static function (string $s): bool {
-                return $s !== '';
-            })) : [];
-            $logoAbs = (string) $config['siteEntityLogo'] !== '' ? $urlResolver->absolutize((string) $config['siteEntityLogo']) : '';
+            $sameAs = $sameAsRaw !== ''
+                ? array_values(array_filter(explode("\n", $sameAsRaw), static function (string $s): bool {
+                    return $s !== '';
+                }))
+                : [];
+            $logoAbs = (string) $config['siteEntityLogo'] !== ''
+                ? $urlResolver->absolutize((string) $config['siteEntityLogo'])
+                : '';
             $searchBase = $urlResolver->indexBaseUrl();
             $searchTarget = $searchBase !== null ? $searchBase . '/search/{search_term_string}/' : '';
 
@@ -520,7 +556,7 @@ final class HeadManager
      */
     public static function filterContentBreadcrumbs(string $text, $archive, $lastResult = null): string
     {
-        $input = ($lastResult === null) ? $text : (string) $lastResult;
+        $input = $lastResult === null ? $text : (string) $lastResult;
         if (!$archive instanceof Archive || !$archive->is('single')) {
             return $input;
         }
@@ -593,7 +629,11 @@ final class HeadManager
 
         if (($archiveType === 'post' || $archiveType === 'page') && $objectId > 0) {
             $row = Db::get()->fetchRow(
-                Db::get()->select('cid', 'slug', 'created', 'type')->from('table.contents')->where('cid = ?', $objectId)->limit(1)
+                Db::get()
+                    ->select('cid', 'slug', 'created', 'type')
+                    ->from('table.contents')
+                    ->where('cid = ?', $objectId)
+                    ->limit(1)
             );
             if (is_array($row)) {
                 return $resolver->contentUrl($row) ?? '';
@@ -680,9 +720,7 @@ final class HeadManager
         if ($cid <= 0) {
             return '';
         }
-        $row = $db->fetchRow(
-            $db->select('text')->from('table.contents')->where('cid = ?', $cid)->limit(1)
-        );
+        $row = $db->fetchRow($db->select('text')->from('table.contents')->where('cid = ?', $cid)->limit(1));
 
         return is_array($row) && isset($row['text']) ? (string) $row['text'] : '';
     }
@@ -696,7 +734,8 @@ final class HeadManager
             return null;
         }
         $row = $db->fetchRow(
-            $db->select('mid', 'name', 'slug', 'type', 'description', 'parent')
+            $db
+                ->select('mid', 'name', 'slug', 'type', 'description', 'parent')
                 ->from('table.metas')
                 ->where('type = ? AND slug = ?', $type, $slug)
                 ->limit(1)

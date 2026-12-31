@@ -30,7 +30,10 @@ final class ConfigAndTextHelperTest extends TestCase
     {
         self::assertNotNull(ConfigManager::validate(['enableIndexNow' => 1, 'indexNowKey' => 'invalid']));
         self::assertNotNull(ConfigManager::validate(['enableBaiduPush' => 1, 'baiduPushToken' => '']));
-        self::assertNotNull(ConfigManager::validate(['enableAiAssistant' => 1, 'aiApiEndpoint' => 'http://api.openai.com/v1']));
+        self::assertNotNull(ConfigManager::validate([
+            'enableAiAssistant' => 1,
+            'aiApiEndpoint' => 'http://api.openai.com/v1'
+        ]));
         self::assertNotNull(ConfigManager::validate(['max404Logs' => 10]));
         self::assertNull(ConfigManager::validate([
             'enableIndexNow' => 1,

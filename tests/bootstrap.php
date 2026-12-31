@@ -23,29 +23,22 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
 date_default_timezone_set('UTC');
 
 if (PHP_VERSION_ID >= 80400) {
-    $coreVarPrefix = (realpath($root . '/var') ?: ($root . '/var')) . DIRECTORY_SEPARATOR;
+    $coreVarPrefix = (realpath($root . '/var') ?: $root . '/var') . DIRECTORY_SEPARATOR;
     $vendorDir = dirname(__DIR__) . '/vendor';
     $vendorPrefix = (realpath($vendorDir) ?: $vendorDir) . DIRECTORY_SEPARATOR;
-    set_error_handler(
-        static function (
-            int $errno,
-            string $errstr,
-            string $errfile = '',
-            int $errline = 0
-        ) use (
-            $coreVarPrefix,
-            $vendorPrefix
-        ): bool {
-            if (!($errno & error_reporting())) {
-                return false;
-            }
-            $isDeprecation = ($errno === E_DEPRECATED || $errno === E_USER_DEPRECATED);
-            $inThirdParty = (strpos($errfile, $coreVarPrefix) === 0 || strpos($errfile, $vendorPrefix) === 0);
-            if ($isDeprecation && $inThirdParty) {
-                return true;
-            }
-
-            throw new \ErrorException($errstr, 0, $errno, $errfile, $errline);
+    set_error_handler(static function (int $errno, string $errstr, string $errfile = '', int $errline = 0) use (
+        $coreVarPrefix,
+        $vendorPrefix
+    ): bool {
+        if (!($errno & error_reporting())) {
+            return false;
         }
-    );
+        $isDeprecation = $errno === E_DEPRECATED || $errno === E_USER_DEPRECATED;
+        $inThirdParty = strpos($errfile, $coreVarPrefix) === 0 || strpos($errfile, $vendorPrefix) === 0;
+        if ($isDeprecation && $inThirdParty) {
+            return true;
+        }
+
+        throw new \ErrorException($errstr, 0, $errno, $errfile, $errline);
+    });
 }

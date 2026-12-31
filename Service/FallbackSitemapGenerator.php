@@ -21,10 +21,21 @@ final class FallbackSitemapGenerator
     public const DEFAULT_PAGE_SIZE = 2000;
 
     private const AI_SEARCH_BOTS = ['OAI-SearchBot', 'Claude-SearchBot', 'PerplexityBot'];
-    private const AI_TRAIN_BOTS = ['GPTBot', 'ClaudeBot', 'Google-Extended', 'Bytespider', 'CCBot', 'Applebot-Extended'];
+    private const AI_TRAIN_BOTS = [
+        'GPTBot',
+        'ClaudeBot',
+        'Google-Extended',
+        'Bytespider',
+        'CCBot',
+        'Applebot-Extended'
+    ];
 
-    public static function generateSitemapXml(Db $db, Options $options, ?int $now = null, int $pageSize = self::DEFAULT_PAGE_SIZE): string
-    {
+    public static function generateSitemapXml(
+        Db $db,
+        Options $options,
+        ?int $now = null,
+        int $pageSize = self::DEFAULT_PAGE_SIZE
+    ): string {
         $now = $now ?? time();
         $pageSize = max(1, min(10000, $pageSize));
         $resolver = new TrustedUrlResolver($db, $options);
@@ -61,8 +72,13 @@ final class FallbackSitemapGenerator
      * Render a paginated child sitemap (/sitemap-seokit-[page].xml).
      * Returns null when $page is out of bounds.
      */
-    public static function generateSitemapPageXml(Db $db, Options $options, int $page, int $pageSize = self::DEFAULT_PAGE_SIZE, ?int $now = null): ?string
-    {
+    public static function generateSitemapPageXml(
+        Db $db,
+        Options $options,
+        int $page,
+        int $pageSize = self::DEFAULT_PAGE_SIZE,
+        ?int $now = null
+    ): ?string {
         if ($page < 1) {
             return null;
         }
@@ -141,7 +157,8 @@ final class FallbackSitemapGenerator
     public static function countPublicCandidates(Db $db, int $now): int
     {
         $row = $db->fetchObject(
-            $db->select(['COUNT(*)' => 'cnt'])
+            $db
+                ->select(['COUNT(*)' => 'cnt'])
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
@@ -172,7 +189,8 @@ final class FallbackSitemapGenerator
         }
 
         $contents = $db->fetchAll(
-            $db->select('cid', 'slug', 'created', 'modified', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'slug', 'created', 'modified', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
@@ -193,7 +211,8 @@ final class FallbackSitemapGenerator
         if ($contentCids !== []) {
             foreach (array_chunk($contentCids, 500) as $chunk) {
                 $relRows = $db->fetchAll(
-                    $db->select('r.cid', 'r.mid')
+                    $db
+                        ->select('r.cid', 'r.mid')
                         ->from('table.relationships AS r')
                         ->join('table.metas AS m', 'm.mid = r.mid')
                         ->where('m.type = ?', 'category')
@@ -223,7 +242,7 @@ final class FallbackSitemapGenerator
             if ($url === '') {
                 continue;
             }
-            $meta = ($type === 'page' ? ($pageMetas[$cid] ?? []) : ($postMetas[$cid] ?? []));
+            $meta = $type === 'page' ? $pageMetas[$cid] ?? [] : $postMetas[$cid] ?? [];
             $fields = $fieldsMap[$cid] ?? [];
             if (!EligibilityPolicy::isSitemapEligible($row, $meta, $fields, $url, $now, $resolver)) {
                 continue;
@@ -241,7 +260,8 @@ final class FallbackSitemapGenerator
             $catMids = array_keys($indexableCatMids);
             $catMetas = MetaRepository::findManyByIds($db, 'category', $catMids);
             $cats = $db->fetchAll(
-                $db->select('mid', 'slug', 'type', 'parent')
+                $db
+                    ->select('mid', 'slug', 'type', 'parent')
                     ->from('table.metas')
                     ->where('type = ?', 'category')
                     ->where('mid IN ?', $catMids)

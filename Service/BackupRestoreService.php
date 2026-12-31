@@ -29,31 +29,36 @@ final class BackupRestoreService
     {
         $contentSlugMap = [];
         $cRows = $db->fetchAll(
-            $db->select('cid', 'slug', 'type')
-                ->from('table.contents')
-                ->where('type IN ?', ['post', 'page'])
+            $db->select('cid', 'slug', 'type')->from('table.contents')->where('type IN ?', ['post', 'page'])
         );
         foreach ($cRows as $cr) {
             if (is_array($cr) && isset($cr['cid'])) {
-                $contentSlugMap[(string) ($cr['type'] ?? 'post') . ':' . (string) ((int) $cr['cid'])] = (string) ($cr['slug'] ?? '');
+                $contentSlugMap[(string) ($cr['type'] ?? 'post') . ':' . (string) (int) $cr['cid']] = (string) (
+                    $cr['slug'] ?? ''
+                );
             }
         }
 
         $termSlugMap = [];
         $tRows = $db->fetchAll(
-            $db->select('mid', 'slug', 'type')
-                ->from('table.metas')
-                ->where('type IN ?', ['category', 'tag'])
+            $db->select('mid', 'slug', 'type')->from('table.metas')->where('type IN ?', ['category', 'tag'])
         );
         foreach ($tRows as $tr) {
             if (is_array($tr) && isset($tr['mid'])) {
-                $termSlugMap[(string) ($tr['type'] ?? 'category') . ':' . (string) ((int) $tr['mid'])] = (string) ($tr['slug'] ?? '');
+                $termSlugMap[(string) ($tr['type'] ?? 'category') . ':' . (string) (int) $tr['mid']] = (string) (
+                    $tr['slug'] ?? ''
+                );
             }
         }
 
         $contentMeta = [];
         $termMeta = [];
-        $allMetas = $db->fetchAll($db->select()->from('table.' . DatabaseMigrator::TABLE_META)->order('id', Db::SORT_ASC));
+        $allMetas = $db->fetchAll(
+            $db
+                ->select()
+                ->from('table.' . DatabaseMigrator::TABLE_META)
+                ->order('id', Db::SORT_ASC)
+        );
         foreach ($allMetas as $row) {
             if (!is_array($row) || !isset($row['object_type'], $row['object_id'])) {
                 continue;
@@ -74,7 +79,8 @@ final class BackupRestoreService
         }
 
         $redirects = $db->fetchAll(
-            $db->select('source_path', 'match_type', 'target_url', 'status_code', 'enabled', 'note')
+            $db
+                ->select('source_path', 'match_type', 'target_url', 'status_code', 'enabled', 'note')
                 ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                 ->order('id', Db::SORT_ASC)
         );
@@ -154,7 +160,9 @@ final class BackupRestoreService
         // Build slug -> ID maps for portable restore across instances.
         $contentByTypeSlug = [];
         $contentExistsById = [];
-        $cRows = $db->fetchAll($db->select('cid', 'slug', 'type', 'status')->from('table.contents')->where('type IN ?', ['post', 'page']));
+        $cRows = $db->fetchAll(
+            $db->select('cid', 'slug', 'type', 'status')->from('table.contents')->where('type IN ?', ['post', 'page'])
+        );
         foreach ($cRows as $cr) {
             if (!is_array($cr) || !isset($cr['cid'])) {
                 continue;
@@ -170,7 +178,9 @@ final class BackupRestoreService
 
         $termByTypeSlug = [];
         $termExistsById = [];
-        $tRows = $db->fetchAll($db->select('mid', 'slug', 'type')->from('table.metas')->where('type IN ?', ['category', 'tag']));
+        $tRows = $db->fetchAll(
+            $db->select('mid', 'slug', 'type')->from('table.metas')->where('type IN ?', ['category', 'tag'])
+        );
         foreach ($tRows as $tr) {
             if (!is_array($tr) || !isset($tr['mid'])) {
                 continue;
@@ -205,7 +215,14 @@ final class BackupRestoreService
                 if ($targetCid <= 0) {
                     continue;
                 }
-                unset($item['object_type'], $item['object_id'], $item['slug'], $item['id'], $item['incoming_links'], $item['outgoing_links']);
+                unset(
+                    $item['object_type'],
+                    $item['object_id'],
+                    $item['slug'],
+                    $item['id'],
+                    $item['incoming_links'],
+                    $item['outgoing_links']
+                );
                 try {
                     MetaRepository::upsert($db, $type, $targetCid, $item);
                     if (($contentExistsById[$type . ':' . (string) $targetCid] ?? '') === 'publish') {
@@ -243,7 +260,14 @@ final class BackupRestoreService
                 if ($targetMid <= 0) {
                     continue;
                 }
-                unset($item['object_type'], $item['object_id'], $item['slug'], $item['id'], $item['incoming_links'], $item['outgoing_links']);
+                unset(
+                    $item['object_type'],
+                    $item['object_id'],
+                    $item['slug'],
+                    $item['id'],
+                    $item['incoming_links'],
+                    $item['outgoing_links']
+                );
                 try {
                     MetaRepository::upsert($db, $type, $targetMid, $item);
                     $metaRestored++;
@@ -280,6 +304,7 @@ final class BackupRestoreService
         }
 
         PublicCache::bumpVersion();
+        EcosystemBridge::purgeSpeedKitAll();
         try {
             UrlIndexService::rebuildChunk($db, Options::alloc(), 0, 500);
         } catch (Throwable $e) {
@@ -306,31 +331,48 @@ final class BackupRestoreService
     public static function exportMetaCsv(Db $db): string
     {
         $rows = $db->fetchAll(
-            $db->select('object_type', 'object_id', 'focus_kw', 'seo_title', 'seo_desc', 'canonical_url', 'robots_noindex', 'sitemap_exclude', 'is_cornerstone', 'seo_score', 'readability_score', 'incoming_links', 'outgoing_links')
+            $db
+                ->select(
+                    'object_type',
+                    'object_id',
+                    'focus_kw',
+                    'seo_title',
+                    'seo_desc',
+                    'canonical_url',
+                    'robots_noindex',
+                    'sitemap_exclude',
+                    'is_cornerstone',
+                    'seo_score',
+                    'readability_score',
+                    'incoming_links',
+                    'outgoing_links'
+                )
                 ->from('table.' . DatabaseMigrator::TABLE_META)
                 ->where('object_type IN ?', ['post', 'page', 'category', 'tag'])
                 ->order('object_type', Db::SORT_ASC)
                 ->order('object_id', Db::SORT_ASC)
         );
-        $lines = ['object_type,object_id,focus_kw,seo_title,seo_desc,canonical_url,robots_noindex,sitemap_exclude,is_cornerstone,seo_score,readability_score,incoming_links,outgoing_links'];
+        $lines = [
+            'object_type,object_id,focus_kw,seo_title,seo_desc,canonical_url,robots_noindex,sitemap_exclude,is_cornerstone,seo_score,readability_score,incoming_links,outgoing_links'
+        ];
         foreach ($rows as $row) {
             if (!is_array($row)) {
                 continue;
             }
             $cells = [
                 TextHelper::escCsv((string) ($row['object_type'] ?? '')),
-                (string) ((int) ($row['object_id'] ?? 0)),
+                (string) (int) ($row['object_id'] ?? 0),
                 TextHelper::escCsv((string) ($row['focus_kw'] ?? '')),
                 TextHelper::escCsv((string) ($row['seo_title'] ?? '')),
                 TextHelper::escCsv((string) ($row['seo_desc'] ?? '')),
                 TextHelper::escCsv((string) ($row['canonical_url'] ?? '')),
-                (string) ((int) ($row['robots_noindex'] ?? 0)),
-                (string) ((int) ($row['sitemap_exclude'] ?? 0)),
-                (string) ((int) ($row['is_cornerstone'] ?? 0)),
-                (string) ((int) ($row['seo_score'] ?? -1)),
-                (string) ((int) ($row['readability_score'] ?? -1)),
-                (string) ((int) ($row['incoming_links'] ?? 0)),
-                (string) ((int) ($row['outgoing_links'] ?? 0))
+                (string) (int) ($row['robots_noindex'] ?? 0),
+                (string) (int) ($row['sitemap_exclude'] ?? 0),
+                (string) (int) ($row['is_cornerstone'] ?? 0),
+                (string) (int) ($row['seo_score'] ?? -1),
+                (string) (int) ($row['readability_score'] ?? -1),
+                (string) (int) ($row['incoming_links'] ?? 0),
+                (string) (int) ($row['outgoing_links'] ?? 0)
             ];
             $escaped = array_map(static function (string $c): string {
                 return '"' . str_replace('"', '""', $c) . '"';
@@ -364,7 +406,10 @@ final class BackupRestoreService
                     ];
                 }
             } else {
-                $all = $db->fetchAll($db->select()->from('table.' . DatabaseMigrator::TABLE_META)->where('object_type IN ?', ['post', 'page', 'category', 'tag']));
+                $all = $db->fetchAll($db
+                    ->select()
+                    ->from('table.' . DatabaseMigrator::TABLE_META)
+                    ->where('object_type IN ?', ['post', 'page', 'category', 'tag']));
                 foreach ($all as $row) {
                     if (!is_array($row) || !isset($row['object_type'], $row['object_id'])) {
                         continue;
@@ -379,7 +424,14 @@ final class BackupRestoreService
             }
 
             $redirects = $scopedTargets === null
-                ? $db->fetchAll($db->select('source_path', 'match_type', 'target_url', 'status_code', 'enabled', 'note')->from('table.' . DatabaseMigrator::TABLE_REDIRECTS))
+                ? $db->fetchAll($db->select(
+                    'source_path',
+                    'match_type',
+                    'target_url',
+                    'status_code',
+                    'enabled',
+                    'note'
+                )->from('table.' . DatabaseMigrator::TABLE_REDIRECTS))
                 : null;
 
             $snapshot = [
@@ -525,12 +577,26 @@ final class BackupRestoreService
 
         @unlink($path);
         PublicCache::bumpVersion();
+        EcosystemBridge::purgeSpeedKitAll();
         $redirNote = $redirFailed > 0 ? sprintf('（%d 条重定向规则未能恢复）', $redirFailed) : '';
 
         return [
             'ok' => true,
-            'message' => sprintf('已成功撤销上次操作：恢复 %d 条元数据，移除新增 %d 条%s。', $restored, $deleted, $redirNote)
+            'message' => sprintf(
+                '已成功撤销上次操作：恢复 %d 条元数据，移除新增 %d 条%s。',
+                $restored,
+                $deleted,
+                $redirNote
+            )
         ];
+    }
+
+    public static function clearUndoSnapshot(): void
+    {
+        $path = self::snapshotFilePath();
+        if (is_file($path) && !is_link($path)) {
+            @unlink($path);
+        }
     }
 
     private static function snapshotFilePath(): string

@@ -13,6 +13,7 @@ use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
 use TypechoPlugin\SEOKit\Service\ContentLifecycle;
 use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
 use TypechoPlugin\SEOKit\Service\DiagnosticLogger;
+use TypechoPlugin\SEOKit\Service\EcosystemBridge;
 use TypechoPlugin\SEOKit\Service\EligibilityPolicy;
 use TypechoPlugin\SEOKit\Service\InternalLinkRecommender;
 use TypechoPlugin\SEOKit\Service\LinkGraphService;
@@ -174,12 +175,17 @@ final class AdminAction extends Widget implements ActionInterface
         $text = is_string($rawText) ? $rawText : '';
         $focusKw = is_string($rawFocusKw) ? $rawFocusKw : '';
 
-        $recommendations = InternalLinkRecommender::recommend($db, $options, [
-            'cid' => $cid,
-            'title' => $title,
-            'text' => $text,
-            'focus_kw' => $focusKw
-        ], 6);
+        $recommendations = InternalLinkRecommender::recommend(
+            $db,
+            $options,
+            [
+                'cid' => $cid,
+                'title' => $title,
+                'text' => $text,
+                'focus_kw' => $focusKw
+            ],
+            6
+        );
         $edges = $cid > 0
             ? InternalLinkRecommender::inspectLinksForPost($db, $options, $cid)
             : ['incoming' => [], 'outgoing' => []];
@@ -206,14 +212,21 @@ final class AdminAction extends Widget implements ActionInterface
     private function handleAiDraft(User $user): void
     {
         $config = ConfigManager::load();
-        if ((int) $config['enableAiAssistant'] !== 1 || (string) $config['aiApiEndpoint'] === '' || (string) $config['aiApiKey'] === '') {
+        if (
+            (int) $config['enableAiAssistant'] !== 1
+            || (string) $config['aiApiEndpoint'] === ''
+            || (string) $config['aiApiKey'] === ''
+        ) {
             $this->emitJson(400, ['ok' => false, 'error' => '管理员尚未启用或完整配置 AI 标题/摘要助手。']);
 
             return;
         }
         $keyOrigin = (string) ($config['aiApiKeyOrigin'] ?? '');
         if ($keyOrigin !== '' && ConfigManager::extractOrigin((string) $config['aiApiEndpoint']) !== $keyOrigin) {
-            $this->emitJson(400, ['ok' => false, 'error' => 'AI 接口域名与已保存密钥的绑定域名不一致，请重新填写密钥。']);
+            $this->emitJson(400, [
+                'ok' => false,
+                'error' => 'AI 接口域名与已保存密钥的绑定域名不一致，请重新填写密钥。'
+            ]);
 
             return;
         }
@@ -228,7 +241,10 @@ final class AdminAction extends Widget implements ActionInterface
 
         // Per-user atomic 5s rate-limit cooldown file stored outside webroot (mode 0600, symlink-safe).
         $root = defined('__TYPECHO_ROOT_DIR__') ? (string) constant('__TYPECHO_ROOT_DIR__') : '';
-        $cooldownFile = rtrim(sys_get_temp_dir(), '/\\') . '/seokit-ai-cd-' . substr(hash('sha256', $root . '|' . (string) $user->uid), 0, 24);
+        $cooldownFile =
+            rtrim(sys_get_temp_dir(), '/\\')
+            . '/seokit-ai-cd-'
+            . substr(hash('sha256', $root . '|' . (string) $user->uid), 0, 24);
         $now = time();
         if (!is_link($cooldownFile)) {
             $fp = @fopen($cooldownFile, 'c+');
@@ -254,11 +270,24 @@ final class AdminAction extends Widget implements ActionInterface
             }
         }
 
-        $title = TextHelper::substr(TextHelper::collapseWhitespace((string) ($this->request->get('title') ?? '')), 0, 200);
-        $text = TextHelper::substr(TextHelper::markdownToPlainText((string) ($this->request->get('text') ?? '')), 0, 1500);
-        $kw = TextHelper::substr(TextHelper::collapseWhitespace((string) ($this->request->get('focus_kw') ?? '')), 0, 60);
+        $title = TextHelper::substr(
+            TextHelper::collapseWhitespace((string) ($this->request->get('title') ?? '')),
+            0,
+            200
+        );
+        $text = TextHelper::substr(
+            TextHelper::markdownToPlainText((string) ($this->request->get('text') ?? '')),
+            0,
+            1500
+        );
+        $kw = TextHelper::substr(
+            TextHelper::collapseWhitespace((string) ($this->request->get('focus_kw') ?? '')),
+            0,
+            60
+        );
 
-        $prompt = "请基于以下文章内容，输出严格 JSON：{\"seo_title\":\"...\",\"seo_desc\":\"...\"}。\n"
+        $prompt =
+            "请基于以下文章内容，输出严格 JSON：{\"seo_title\":\"...\",\"seo_desc\":\"...\"}。\n"
             . "要求：使用中文；seo_title 控制在 28 字内；seo_desc 控制在 80-110 字内；自然融入焦点词（如有）。\n"
             . "焦点词：{$kw}\n标题：{$title}\n正文节选：{$text}";
 
@@ -295,7 +324,11 @@ final class AdminAction extends Widget implements ActionInterface
 
         $decoded = json_decode($res['body'], true);
         $content = '';
-        if (is_array($decoded) && isset($decoded['choices'][0]['message']['content']) && is_string($decoded['choices'][0]['message']['content'])) {
+        if (
+            is_array($decoded)
+            && isset($decoded['choices'][0]['message']['content'])
+            && is_string($decoded['choices'][0]['message']['content'])
+        ) {
             $content = $decoded['choices'][0]['message']['content'];
         }
         if (preg_match('/\{[\s\S]*\}/', $content, $m) === 1) {
@@ -310,8 +343,16 @@ final class AdminAction extends Widget implements ActionInterface
 
         $this->emitJson(200, [
             'ok' => true,
-            'seo_title' => TextHelper::substr(TextHelper::collapseWhitespace((string) ($parsed['seo_title'] ?? '')), 0, 120),
-            'seo_desc' => TextHelper::substr(TextHelper::collapseWhitespace((string) ($parsed['seo_desc'] ?? '')), 0, 260)
+            'seo_title' => TextHelper::substr(
+                TextHelper::collapseWhitespace((string) ($parsed['seo_title'] ?? '')),
+                0,
+                120
+            ),
+            'seo_desc' => TextHelper::substr(
+                TextHelper::collapseWhitespace((string) ($parsed['seo_desc'] ?? '')),
+                0,
+                260
+            )
         ]);
     }
 
@@ -343,7 +384,8 @@ final class AdminAction extends Widget implements ActionInterface
                 continue;
             }
             $row = $db->fetchRow(
-                $db->select('cid', 'title', 'slug', 'text', 'type', 'status', 'password', 'created')
+                $db
+                    ->select('cid', 'title', 'slug', 'text', 'type', 'status', 'password', 'created')
                     ->from('table.contents')
                     ->where('cid = ?', $cid)
                     ->limit(1)
@@ -365,6 +407,7 @@ final class AdminAction extends Widget implements ActionInterface
 
         $saved = 0;
         $unchanged = 0;
+        $updatedCids = [];
         foreach ($allowedRows as $entry) {
             $cid = $entry['cid'];
             $type = $entry['type'];
@@ -377,8 +420,16 @@ final class AdminAction extends Widget implements ActionInterface
                 if (array_key_exists($strField, $item)) {
                     $newVal = (string) $item[$strField];
                     $normNew = $strField === 'focus_kw'
-                        ? TextHelper::substr(TextHelper::strtolower(TextHelper::collapseWhitespace(TextHelper::cleanUtf8($newVal))), 0, 191)
-                        : TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8($newVal)), 0, $strField === 'seo_title' ? 255 : 500);
+                        ? TextHelper::substr(
+                            TextHelper::strtolower(TextHelper::collapseWhitespace(TextHelper::cleanUtf8($newVal))),
+                            0,
+                            191
+                        )
+                        : TextHelper::substr(
+                            TextHelper::collapseWhitespace(TextHelper::cleanUtf8($newVal)),
+                            0,
+                            $strField === 'seo_title' ? 255 : 500
+                        );
                     if ($normNew !== (string) $before[$strField]) {
                         $patch[$strField] = $newVal;
                     }
@@ -422,11 +473,13 @@ final class AdminAction extends Widget implements ActionInterface
                 }
                 ContentLifecycle::notifySitemapExpertIfActive($cid);
             }
+            $updatedCids[] = $cid;
             $saved++;
         }
 
         if ($saved > 0) {
             PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitContents($updatedCids, $options);
         }
 
         $parts = [sprintf('已更新 %d 条 SEO 元数据', $saved)];
@@ -444,14 +497,16 @@ final class AdminAction extends Widget implements ActionInterface
     {
         $mid = is_numeric($this->request->get('mid')) ? (int) $this->request->get('mid') : 0;
         $type = (string) ($this->request->get('term_type') ?? '');
-        if ($mid <= 0 || ($type !== 'category' && $type !== 'tag')) {
+        if ($mid <= 0 || $type !== 'category' && $type !== 'tag') {
             $this->redirectPanel('terms', '分类/标签参数无效。', 'error');
 
             return;
         }
 
         $db = Db::get();
-        $exists = $db->fetchRow($db->select('mid')->from('table.metas')->where('mid = ? AND type = ?', $mid, $type)->limit(1));
+        $exists = $db->fetchRow(
+            $db->select('mid')->from('table.metas')->where('mid = ? AND type = ?', $mid, $type)->limit(1)
+        );
         if (!is_array($exists) || $exists === []) {
             $this->redirectPanel('terms', '未找到对应的分类或标签。', 'error');
 
@@ -472,6 +527,8 @@ final class AdminAction extends Widget implements ActionInterface
             $update['sitemap_exclude'] = (int) ($_POST['sitemap_exclude'] ?? 0);
         }
         MetaRepository::upsert($db, $type, $mid, $update);
+        PublicCache::bumpVersion();
+        EcosystemBridge::purgeSpeedKitTerm($type, $mid);
 
         $this->redirectPanel('terms', '已更新分类/标签 SEO 设置。', 'success');
     }
@@ -487,8 +544,25 @@ final class AdminAction extends Widget implements ActionInterface
         $statusCode = is_numeric($this->request->get('status_code')) ? (int) $this->request->get('status_code') : 301;
         $note = (string) ($this->request->get('note') ?? '');
 
-        $res = RedirectManager::saveRule(Db::get(), $rawSource, $matchType, $rawTarget, $statusCode, $note, $allowExternal, 1);
-        $this->redirectPanel('redirects', $res['ok'] ? '重定向规则已保存。' : $res['error'], $res['ok'] ? 'success' : 'error');
+        $res = RedirectManager::saveRule(
+            Db::get(),
+            $rawSource,
+            $matchType,
+            $rawTarget,
+            $statusCode,
+            $note,
+            $allowExternal,
+            1
+        );
+        if ($res['ok']) {
+            PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitAll();
+        }
+        $this->redirectPanel(
+            'redirects',
+            $res['ok'] ? '重定向规则已保存。' : $res['error'],
+            $res['ok'] ? 'success' : 'error'
+        );
     }
 
     private function handleDeleteRedirect(): void
@@ -499,6 +573,8 @@ final class AdminAction extends Widget implements ActionInterface
                 Db::get()->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where('id = ?', $id),
                 Db::WRITE
             );
+            PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitAll();
         }
         $this->redirectPanel('redirects', '已删除重定向规则。', 'success');
     }
@@ -509,11 +585,14 @@ final class AdminAction extends Widget implements ActionInterface
         $enabled = (int) ($this->request->get('enabled') ?? 0) === 1 ? 1 : 0;
         if ($id > 0) {
             Db::get()->query(
-                Db::get()->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                Db::get()
+                    ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->rows(['enabled' => $enabled])
                     ->where('id = ?', $id),
                 Db::WRITE
             );
+            PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitAll();
         }
         $this->redirectPanel('redirects', $enabled === 1 ? '规则已启用。' : '规则已停用。', 'success');
     }
@@ -521,7 +600,8 @@ final class AdminAction extends Widget implements ActionInterface
     private function handleExportRedirectsCsv(): void
     {
         $rows = Db::get()->fetchAll(
-            Db::get()->select('source_path', 'match_type', 'target_url', 'status_code', 'hits', 'enabled', 'note')
+            Db::get()
+                ->select('source_path', 'match_type', 'target_url', 'status_code', 'hits', 'enabled', 'note')
                 ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                 ->order('id', Db::SORT_DESC)
         );
@@ -534,9 +614,9 @@ final class AdminAction extends Widget implements ActionInterface
                 TextHelper::escCsv((string) ($row['source_path'] ?? '')),
                 TextHelper::escCsv((string) ($row['match_type'] ?? 'exact')),
                 TextHelper::escCsv((string) ($row['target_url'] ?? '')),
-                (string) ((int) ($row['status_code'] ?? 301)),
-                (string) ((int) ($row['hits'] ?? 0)),
-                (string) ((int) ($row['enabled'] ?? 1)),
+                (string) (int) ($row['status_code'] ?? 301),
+                (string) (int) ($row['hits'] ?? 0),
+                (string) (int) ($row['enabled'] ?? 1),
                 TextHelper::escCsv((string) ($row['note'] ?? ''))
             ];
             $escaped = array_map(static function (string $c): string {
@@ -586,7 +666,11 @@ final class AdminAction extends Widget implements ActionInterface
         } while (!$batch['done']);
 
         PublicCache::bumpVersion();
-        $this->redirectPanel('overview', sprintf('全站索引重建完成：已重新评分并计算内链 %d 篇内容，清理孤儿草稿 %d 条。', $count, $pruned), 'success');
+        $this->redirectPanel(
+            'overview',
+            sprintf('全站索引重建完成：已重新评分并计算内链 %d 篇内容，清理孤儿草稿 %d 条。', $count, $pruned),
+            'success'
+        );
     }
 
     private function handleRebuildIndexChunk(): void
@@ -599,9 +683,10 @@ final class AdminAction extends Widget implements ActionInterface
         $afterCid = is_numeric($this->request->get('after_cid')) ? max(0, (int) $this->request->get('after_cid')) : 0;
         $limit = is_numeric($this->request->get('limit')) ? max(10, min(200, (int) $this->request->get('limit'))) : 50;
 
-        $totalObj = $db->fetchObject(
-            $db->select(['COUNT(*)' => 'cnt'])->from('table.contents')->where('type IN ?', ['post', 'page'])
-        );
+        $totalObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.contents')->where('type IN ?', [
+            'post',
+            'page'
+        ]));
         $total = is_object($totalObj) ? (int) $totalObj->cnt : 0;
 
         if ($phase === 'urls') {
@@ -649,7 +734,8 @@ final class AdminAction extends Widget implements ActionInterface
         }
 
         $contents = $db->fetchAll(
-            $db->select('cid', 'title', 'slug', 'created', 'text', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'title', 'slug', 'created', 'text', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('cid > ?', max(0, $afterCid))
@@ -668,7 +754,11 @@ final class AdminAction extends Widget implements ActionInterface
             }
             $cid = (int) $row['cid'];
             $type = (string) $row['type'];
-            $existing = MetaRepository::find($db, $type, $cid) ?? MetaRepository::seedFromLegacyFields($db, $type, $cid);
+            $existing = MetaRepository::find($db, $type, $cid) ?? MetaRepository::seedFromLegacyFields(
+                $db,
+                $type,
+                $cid
+            );
             $focusKw = (string) $existing['focus_kw'];
             $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
 
@@ -758,8 +848,14 @@ final class AdminAction extends Widget implements ActionInterface
 
         try {
             $saved = ConfigManager::persistAndSyncRoutes($merged, true);
-            $extra = $saved['skipped'] !== [] ? '；冲突路由已保持关闭：' . implode('；', array_values($saved['skipped'])) : '';
-            $this->redirectPanel('tools', '配置导入成功并已同步路由（AI 连接与敏感密钥保持不变）' . $extra . '。', 'success');
+            $extra = $saved['skipped'] !== []
+                ? '；冲突路由已保持关闭：' . implode('；', array_values($saved['skipped']))
+                : '';
+            $this->redirectPanel(
+                'tools',
+                '配置导入成功并已同步路由（AI 连接与敏感密钥保持不变）' . $extra . '。',
+                'success'
+            );
         } catch (Throwable $e) {
             DiagnosticLogger::record('config_import', $e->getMessage());
             $this->redirectPanel('tools', '写入配置或同步路由失败。', 'error');
@@ -811,7 +907,12 @@ final class AdminAction extends Widget implements ActionInterface
     private function handleClearCache(): void
     {
         $removed = PublicCache::clearAll();
-        $this->redirectPanel('tools', sprintf('已清理 %d 个公开输出缓存文件并刷新缓存版本号。', $removed), 'success');
+        EcosystemBridge::purgeSpeedKitAll();
+        $this->redirectPanel(
+            'tools',
+            sprintf('已清理 %d 个公开输出缓存文件并刷新缓存版本号（已同步通知 SpeedKit）。', $removed),
+            'success'
+        );
     }
 
     private function handleClearDiagLogs(): void
@@ -844,7 +945,12 @@ final class AdminAction extends Widget implements ActionInterface
     {
         Notice::alloc()->set($message, $type);
         $options = Options::alloc();
-        $target = rtrim((string) $options->adminUrl, '/') . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php') . '&tab=' . rawurlencode($tab);
+        $target =
+            rtrim((string) $options->adminUrl, '/')
+            . '/extending.php?panel='
+            . rawurlencode('SEOKit/panel.php')
+            . '&tab='
+            . rawurlencode($tab);
         $this->response->redirect($target);
     }
 
@@ -861,10 +967,13 @@ final class AdminAction extends Widget implements ActionInterface
         } else {
             $this->response->setHeader('Allow', 'POST');
         }
-        $this->response->setStatus(405)->setCharset('UTF-8')->throwContent(
-            (string) json_encode(['ok' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE),
-            'application/json'
-        );
+        $this->response
+            ->setStatus(405)
+            ->setCharset('UTF-8')
+            ->throwContent(
+                (string) json_encode(['ok' => false, 'error' => 'Method Not Allowed'], JSON_UNESCAPED_UNICODE),
+                'application/json'
+            );
     }
 
     /**

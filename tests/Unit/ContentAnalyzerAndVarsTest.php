@@ -39,9 +39,13 @@ final class ContentAnalyzerAndVarsTest extends TestCase
         ]);
         self::assertLessThan(60, $thin['seoScore']);
 
-        $paragraph = 'Typecho SEO 实战指南是一套系统化优化方法，帮助独立博客提升自然搜索流量与 AI 搜索引用率。'
+        $paragraph =
+            'Typecho SEO 实战指南是一套系统化优化方法，帮助独立博客提升自然搜索流量与 AI 搜索引用率。'
             . '因此，我们在文章开篇直接给出核心定义与实施步骤。此外，通过合理的内部链接与结构化数据图谱，搜索引擎可以更准确地理解站点实体关系。';
-        $richBody = "## 什么是 Typecho SEO 优化？\n\n" . $paragraph . "\n\n"
+        $richBody =
+            "## 什么是 Typecho SEO 优化？\n\n"
+            . $paragraph
+            . "\n\n"
             . "![Typecho SEO 架构示意图](https://example.com/demo.png)\n\n"
             . "## 核心实施步骤\n\n"
             . "- 第一，完善标题模板与摘要描述，例如前置 Typecho SEO 核心主题词。\n"

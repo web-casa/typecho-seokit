@@ -40,7 +40,7 @@ PY
 # Strict artifact hygiene gate (aligned with Typecho official CI).
 BAD_LIST="$(python3 - "$ZIP_PATH" <<'PY'
 import re, sys, zipfile
-forbidden = re.compile(r"(^|/)(vendor|tests|scripts|docs|\.git|\.github|\.cache|dist|node_modules)/|composer\.(json|lock)|phpunit|phpstan|phpcs|\.php-cs-fixer")
+forbidden = re.compile(r"(^|/)(vendor|tests|stubs|scripts|docs|\.git|\.github|\.cache|dist|node_modules)/|composer\.(json|lock)|phpunit|phpstan|phpcs|mago\.toml|mago-baseline|\.phpantom\.toml|\.php-cs-fixer")
 with zipfile.ZipFile(sys.argv[1]) as zf:
     names = zf.namelist()
     bad = [n for n in names if forbidden.search(n)]

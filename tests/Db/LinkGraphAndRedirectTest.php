@@ -15,14 +15,35 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
     public function testInternalLinkGraphCountsAndCleanup(): void
     {
         $options = $this->reloadOptions();
-        $cidTarget = $this->insertContent(['title' => '目标文章', 'slug' => 'target', 'text' => '<!--markdown-->目标正文']);
+        $cidTarget = $this->insertContent([
+            'title' => '目标文章',
+            'slug' => 'target',
+            'text' => '<!--markdown-->目标正文'
+        ]);
         $cidSource = $this->insertContent([
             'title' => '来源文章',
             'slug' => 'source',
-            'text' => sprintf('<!--markdown-->请查看 [目标](/archives/%d/) 和 [重复链接](/archives/%d/) 以及自链 [自身](/archives/%d/)', $cidTarget, $cidTarget, 999)
+            'text' => sprintf(
+                '<!--markdown-->请查看 [目标](/archives/%d/) 和 [重复链接](/archives/%d/) 以及自链 [自身](/archives/%d/)',
+                $cidTarget,
+                $cidTarget,
+                999
+            )
         ]);
 
-        LinkGraphService::rebuildForSource($this->db, $options, $cidSource, 'post', sprintf('<!--markdown-->[目标](/archives/%d/) [重复](/archives/%d/) [自链](/archives/%d/)', $cidTarget, $cidTarget, $cidSource), true);
+        LinkGraphService::rebuildForSource(
+            $this->db,
+            $options,
+            $cidSource,
+            'post',
+            sprintf(
+                '<!--markdown-->[目标](/archives/%d/) [重复](/archives/%d/) [自链](/archives/%d/)',
+                $cidTarget,
+                $cidTarget,
+                $cidSource
+            ),
+            true
+        );
 
         $srcMeta = MetaRepository::find($this->db, 'post', $cidSource);
         $tgtMeta = MetaRepository::find($this->db, 'post', $cidTarget);
@@ -38,7 +59,14 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
         self::assertSame(0, $tgtAfter['incoming_links']);
 
         // Regression [P2-3]: deleting target must refresh source outgoing_links back to 0.
-        LinkGraphService::rebuildForSource($this->db, $options, $cidSource, 'post', sprintf('<!--markdown-->[目标](/archives/%d/)', $cidTarget), true);
+        LinkGraphService::rebuildForSource(
+            $this->db,
+            $options,
+            $cidSource,
+            'post',
+            sprintf('<!--markdown-->[目标](/archives/%d/)', $cidTarget),
+            true
+        );
         LinkGraphService::removeForContent($this->db, $cidTarget);
         $srcAfter = MetaRepository::find($this->db, 'post', $cidSource);
         self::assertNotNull($srcAfter);
@@ -72,9 +100,16 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
         self::assertNull(RedirectManager::matchRule($this->db, '/older'));
 
         // Slug rename auto-301 via ContentLifecycle, then revert A -> B -> A (regression [P1-1]).
-        $pageCid = $this->insertContent(['title' => '关于页', 'slug' => 'about-old', 'type' => 'page', 'status' => 'publish']);
+        $pageCid = $this->insertContent([
+            'title' => '关于页',
+            'slug' => 'about-old',
+            'type' => 'page',
+            'status' => 'publish'
+        ]);
         ContentLifecycle::onBeforeWrite([], (object) ['cid' => $pageCid]);
-        $this->db->query($this->db->update('table.contents')->rows(['slug' => 'about-new'])->where('cid = ?', $pageCid));
+        $this->db->query(
+            $this->db->update('table.contents')->rows(['slug' => 'about-new'])->where('cid = ?', $pageCid)
+        );
         ContentLifecycle::onFinishPublish([], (object) ['cid' => $pageCid]);
         $autoRedir = RedirectManager::matchRule($this->db, '/about-old.html');
         self::assertNotNull($autoRedir);
@@ -83,7 +118,9 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
 
         // Revert slug back to about-old: old rule about-old -> about-new MUST be removed, and about-new -> about-old created!
         ContentLifecycle::onBeforeWrite([], (object) ['cid' => $pageCid]);
-        $this->db->query($this->db->update('table.contents')->rows(['slug' => 'about-old'])->where('cid = ?', $pageCid));
+        $this->db->query(
+            $this->db->update('table.contents')->rows(['slug' => 'about-old'])->where('cid = ?', $pageCid)
+        );
         ContentLifecycle::onFinishPublish([], (object) ['cid' => $pageCid]);
         self::assertNull(RedirectManager::matchRule($this->db, '/about-old.html'));
         $revertedRedir = RedirectManager::matchRule($this->db, '/about-new.html');
@@ -94,7 +131,13 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
     public function test404LogStripsQueryAndEnforcesCap(): void
     {
         for ($i = 1; $i <= 15; $i++) {
-            RedirectManager::log404($this->db, '/missing-' . $i . '?secret_token=xyz', 'https://ref.example/?email=a@b.com', 'Bot', 10);
+            RedirectManager::log404(
+                $this->db,
+                '/missing-' . $i . '?secret_token=xyz',
+                'https://ref.example/?email=a@b.com',
+                'Bot',
+                10
+            );
         }
         $rows = $this->db->fetchAll($this->db->select()->from('table.seokit_404_logs'));
         self::assertCount(10, $rows);

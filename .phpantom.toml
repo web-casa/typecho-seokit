@@ -1,0 +1,25 @@
+#:schema https://raw.githubusercontent.com/PHPantom-dev/phpantom_lsp/main/config-schema.json
+
+[php]
+version = "7.4"
+
+[stubs]
+paths = [
+  ".cache/typecho-cores/v1.3.0/var",
+  "tests/phpstan-bootstrap.php",
+  "stubs/cachekit.php",
+  "stubs/speedkit.php",
+  "stubs/sitemapexpert.php",
+]
+
+[indexing]
+exclude = [
+  ".cache",
+  "dist",
+  "docs",
+  "scripts",
+  "stubs",
+]
+
+[[diagnostics.ignore]]
+path = "panel.php"

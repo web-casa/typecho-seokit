@@ -63,7 +63,8 @@ final class MetaRepository
 
         try {
             $row = $db->fetchRow(
-                $db->select()
+                $db
+                    ->select()
                     ->from('table.' . DatabaseMigrator::TABLE_META)
                     ->where('object_type = ? AND object_id = ?', $objectType, $objectId)
                     ->limit(1)
@@ -98,7 +99,8 @@ final class MetaRepository
         foreach (array_chunk(array_values($cleanIds), 500) as $chunk) {
             try {
                 $rows = $db->fetchAll(
-                    $db->select()
+                    $db
+                        ->select()
                         ->from('table.' . DatabaseMigrator::TABLE_META)
                         ->where('object_type = ?', $objectType)
                         ->where('object_id IN ?', $chunk)
@@ -151,10 +153,14 @@ final class MetaRepository
      * @param array<string, string|int|float>|null $preloadedFields
      * @return array<string, mixed>
      */
-    public static function seedFromLegacyFields(Db $db, string $objectType, int $cid, ?array $preloadedFields = null): array
-    {
+    public static function seedFromLegacyFields(
+        Db $db,
+        string $objectType,
+        int $cid,
+        ?array $preloadedFields = null
+    ): array {
         $seeded = self::emptyMeta($objectType, $cid);
-        if ($cid <= 0 || ($objectType !== 'post' && $objectType !== 'page')) {
+        if ($cid <= 0 || $objectType !== 'post' && $objectType !== 'page') {
             return $seeded;
         }
 
@@ -206,10 +212,7 @@ final class MetaRepository
             $insertData['object_type'] = $objectType;
             $insertData['object_id'] = $objectId;
             try {
-                $db->query(
-                    $db->insert('table.' . DatabaseMigrator::TABLE_META)->rows($insertData),
-                    Db::WRITE
-                );
+                $db->query($db->insert('table.' . DatabaseMigrator::TABLE_META)->rows($insertData), Db::WRITE);
             } catch (Throwable $e) {
                 // Retry as update if a concurrent request inserted the row first.
                 $retry = self::find($db, $objectType, $objectId);
@@ -217,7 +220,8 @@ final class MetaRepository
                     throw $e;
                 }
                 $db->query(
-                    $db->update('table.' . DatabaseMigrator::TABLE_META)
+                    $db
+                        ->update('table.' . DatabaseMigrator::TABLE_META)
                         ->rows($data)
                         ->where('object_type = ? AND object_id = ?', $objectType, $objectId),
                     Db::WRITE
@@ -225,7 +229,8 @@ final class MetaRepository
             }
         } else {
             $db->query(
-                $db->update('table.' . DatabaseMigrator::TABLE_META)
+                $db
+                    ->update('table.' . DatabaseMigrator::TABLE_META)
                     ->rows($data)
                     ->where('object_type = ? AND object_id = ?', $objectType, $objectId),
                 Db::WRITE
@@ -241,8 +246,11 @@ final class MetaRepository
 
         try {
             $db->query(
-                $db->delete('table.' . DatabaseMigrator::TABLE_META)
-                    ->where('object_type = ? AND object_id = ?', $objectType, $objectId),
+                $db->delete('table.' . DatabaseMigrator::TABLE_META)->where(
+                    'object_type = ? AND object_id = ?',
+                    $objectType,
+                    $objectId
+                ),
                 Db::WRITE
             );
         } catch (Throwable $e) {
@@ -274,10 +282,7 @@ final class MetaRepository
         $row = null;
         try {
             $row = $db->fetchRow(
-                $db->select('type', 'parent')
-                    ->from('table.contents')
-                    ->where('cid = ?', $cid)
-                    ->limit(1)
+                $db->select('type', 'parent')->from('table.contents')->where('cid = ?', $cid)->limit(1)
             );
         } catch (Throwable $e) {
             $row = null;
@@ -320,7 +325,8 @@ final class MetaRepository
 
         try {
             $rows = $db->fetchAll(
-                $db->select('cid')
+                $db
+                    ->select('cid')
                     ->from('table.contents')
                     ->where('parent = ?', $parentCid)
                     ->where('type IN ?', ['revision', 'post_draft', 'page_draft'])
@@ -393,7 +399,8 @@ final class MetaRepository
     {
         try {
             $draftMetaRows = $db->fetchAll(
-                $db->select('object_id')
+                $db
+                    ->select('object_id')
                     ->from('table.' . DatabaseMigrator::TABLE_META)
                     ->where('object_type = ?', 'draft')
             );
@@ -403,12 +410,7 @@ final class MetaRepository
                 if ($oid <= 0) {
                     continue;
                 }
-                $exists = $db->fetchRow(
-                    $db->select('cid')
-                        ->from('table.contents')
-                        ->where('cid = ?', $oid)
-                        ->limit(1)
-                );
+                $exists = $db->fetchRow($db->select('cid')->from('table.contents')->where('cid = ?', $oid)->limit(1));
                 if (!is_array($exists) || $exists === []) {
                     self::delete($db, 'draft', $oid);
                     $pruned++;
@@ -434,7 +436,8 @@ final class MetaRepository
         }
 
         try {
-            $q = $db->select('m.object_id', 'm.object_type', 'm.focus_kw', 'c.title')
+            $q = $db
+                ->select('m.object_id', 'm.object_type', 'm.focus_kw', 'c.title')
                 ->from('table.' . DatabaseMigrator::TABLE_META . ' AS m')
                 ->join('table.contents AS c', 'c.cid = m.object_id')
                 ->where('m.object_type IN ?', ['post', 'page'])
@@ -488,7 +491,8 @@ final class MetaRepository
         foreach (array_chunk(array_values($clean), 500) as $chunk) {
             try {
                 $rows = $db->fetchAll(
-                    $db->select('cid', 'name', 'type', 'str_value', 'int_value', 'float_value')
+                    $db
+                        ->select('cid', 'name', 'type', 'str_value', 'int_value', 'float_value')
                         ->from('table.fields')
                         ->where('cid IN ?', $chunk)
                 );
@@ -521,7 +525,8 @@ final class MetaRepository
 
         try {
             $rows = $db->fetchAll(
-                $db->select('name', 'type', 'str_value', 'int_value', 'float_value')
+                $db
+                    ->select('name', 'type', 'str_value', 'int_value', 'float_value')
                     ->from('table.fields')
                     ->where('cid = ?', $cid)
             );
@@ -541,22 +546,44 @@ final class MetaRepository
     {
         $out = [
             'focus_kw' => array_key_exists('focus_kw', $input)
-                ? TextHelper::substr(TextHelper::strtolower(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['focus_kw']))), 0, 191)
+                ? TextHelper::substr(
+                    TextHelper::strtolower(TextHelper::collapseWhitespace(TextHelper::cleanUtf8(
+                        (string) $input['focus_kw']
+                    ))),
+                    0,
+                    191
+                )
                 : (string) $base['focus_kw'],
             'secondary_kw' => array_key_exists('secondary_kw', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['secondary_kw'])), 0, 255)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['secondary_kw'])),
+                    0,
+                    255
+                )
                 : (string) $base['secondary_kw'],
             'seo_title' => array_key_exists('seo_title', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['seo_title'])), 0, 255)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['seo_title'])),
+                    0,
+                    255
+                )
                 : (string) $base['seo_title'],
             'seo_desc' => array_key_exists('seo_desc', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['seo_desc'])), 0, 500)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['seo_desc'])),
+                    0,
+                    500
+                )
                 : (string) $base['seo_desc'],
             'canonical_url' => array_key_exists('canonical_url', $input)
                 ? TextHelper::substr(TextHelper::sanitizeUrl((string) $input['canonical_url'], true), 0, 500)
                 : (string) $base['canonical_url'],
             'breadcrumb_title' => array_key_exists('breadcrumb_title', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['breadcrumb_title'])), 0, 191)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['breadcrumb_title'])),
+                    0,
+                    191
+                )
                 : (string) $base['breadcrumb_title'],
             'robots_noindex' => array_key_exists('robots_noindex', $input)
                 ? self::clampRobotsNoindex($input['robots_noindex'])
@@ -580,10 +607,18 @@ final class MetaRepository
                 ? self::sanitizeSchemaType((string) $input['schema_type'])
                 : (string) $base['schema_type'],
             'og_title' => array_key_exists('og_title', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['og_title'])), 0, 255)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['og_title'])),
+                    0,
+                    255
+                )
                 : (string) $base['og_title'],
             'og_desc' => array_key_exists('og_desc', $input)
-                ? TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['og_desc'])), 0, 500)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['og_desc'])),
+                    0,
+                    500
+                )
                 : (string) $base['og_desc'],
             'og_image' => array_key_exists('og_image', $input)
                 ? TextHelper::substr(TextHelper::sanitizeUrl((string) $input['og_image'], true), 0, 500)
@@ -655,7 +690,10 @@ final class MetaRepository
     private static function sanitizeSchemaType(string $raw): string
     {
         $trimmed = TextHelper::trim($raw);
-        $allowed = array_merge(array_keys(SchemaGraphBuilder::POST_SCHEMA_TYPES), array_keys(SchemaGraphBuilder::PAGE_SCHEMA_TYPES));
+        $allowed = array_merge(
+            array_keys(SchemaGraphBuilder::POST_SCHEMA_TYPES),
+            array_keys(SchemaGraphBuilder::PAGE_SCHEMA_TYPES)
+        );
 
         return in_array($trimmed, $allowed, true) ? $trimmed : '';
     }
@@ -670,18 +708,12 @@ final class MetaRepository
     private static function upsertOrClearStringField(Db $db, int $cid, string $name, string $value): void
     {
         $exists = $db->fetchRow(
-            $db->select('cid')
-                ->from('table.fields')
-                ->where('cid = ? AND name = ?', $cid, $name)
-                ->limit(1)
+            $db->select('cid')->from('table.fields')->where('cid = ? AND name = ?', $cid, $name)->limit(1)
         );
 
         if ($value === '') {
             if (is_array($exists) && $exists !== []) {
-                $db->query(
-                    $db->delete('table.fields')->where('cid = ? AND name = ?', $cid, $name),
-                    Db::WRITE
-                );
+                $db->query($db->delete('table.fields')->where('cid = ? AND name = ?', $cid, $name), Db::WRITE);
             }
 
             return;
@@ -689,24 +721,21 @@ final class MetaRepository
 
         if (is_array($exists) && $exists !== []) {
             $db->query(
-                $db->update('table.fields')
+                $db
+                    ->update('table.fields')
                     ->rows(['type' => 'str', 'str_value' => $value, 'int_value' => 0, 'float_value' => 0.0])
                     ->where('cid = ? AND name = ?', $cid, $name),
                 Db::WRITE
             );
         } else {
-            $db->query(
-                $db->insert('table.fields')
-                    ->rows([
-                        'cid' => $cid,
-                        'name' => $name,
-                        'type' => 'str',
-                        'str_value' => $value,
-                        'int_value' => 0,
-                        'float_value' => 0.0
-                    ]),
-                Db::WRITE
-            );
+            $db->query($db->insert('table.fields')->rows([
+                'cid' => $cid,
+                'name' => $name,
+                'type' => 'str',
+                'str_value' => $value,
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]), Db::WRITE);
         }
     }
 }

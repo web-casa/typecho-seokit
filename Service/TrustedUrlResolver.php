@@ -63,7 +63,8 @@ final class TrustedUrlResolver
         if ($candidate === '') {
             try {
                 $row = $this->db->fetchRow(
-                    $this->db->select('value')
+                    $this->db
+                        ->select('value')
                         ->from('table.options')
                         ->where('name = ? AND user = ?', 'siteUrl', 0)
                         ->limit(1)
@@ -78,7 +79,7 @@ final class TrustedUrlResolver
 
         if ($candidate === '') {
             // Fail closed when dynamic site URL mode is active so Host headers cannot poison canonicals/sitemaps.
-            if (defined('__TYPECHO_DYNAMIC_SITE_URL__') && constant('__TYPECHO_DYNAMIC_SITE_URL__')) {
+            if (defined('__TYPECHO_DYNAMIC_SITE_URL__') && constant('__TYPECHO_DYNAMIC_SITE_URL__') === true) {
                 $this->cachedBaseUrl = null;
 
                 return null;
@@ -165,7 +166,7 @@ final class TrustedUrlResolver
 
         $siteUrl = $this->siteUrl();
         $siteParts = $siteUrl !== null ? parse_url($siteUrl) : false;
-        $sitePathPrefix = (is_array($siteParts) && isset($siteParts['path']))
+        $sitePathPrefix = is_array($siteParts) && isset($siteParts['path'])
             ? rtrim((string) $siteParts['path'], '/')
             : '';
 
@@ -191,8 +192,12 @@ final class TrustedUrlResolver
             return null;
         }
 
-        $sitePort = isset($siteParts['port']) ? (int) $siteParts['port'] : $this->defaultPort((string) ($siteParts['scheme'] ?? 'https'));
-        $urlPort = isset($parts['port']) ? (int) $parts['port'] : $this->defaultPort((string) ($parts['scheme'] ?? 'https'));
+        $sitePort = isset($siteParts['port'])
+            ? (int) $siteParts['port']
+            : $this->defaultPort((string) ($siteParts['scheme'] ?? 'https'));
+        $urlPort = isset($parts['port'])
+            ? (int) $parts['port']
+            : $this->defaultPort((string) ($parts['scheme'] ?? 'https'));
         if ($sitePort !== $urlPort) {
             return null;
         }
@@ -221,7 +226,7 @@ final class TrustedUrlResolver
         }
 
         $type = isset($row['type']) ? (string) $row['type'] : 'post';
-        $routeType = ($type === 'page' || $type === 'page_draft') ? 'page' : 'post';
+        $routeType = $type === 'page' || $type === 'page_draft' ? 'page' : 'post';
 
         $created = isset($row['created']) ? (int) $row['created'] : 0;
         $offset = (int) $this->options->timezone;
@@ -332,9 +337,10 @@ final class TrustedUrlResolver
         if ($path === '') {
             $path = '/';
         }
-        $query = (isset($urlParts['query']) && is_string($urlParts['query']) && $urlParts['query'] !== '')
-            ? ('?' . $urlParts['query'])
-            : '';
+        $query =
+            isset($urlParts['query']) && is_string($urlParts['query']) && $urlParts['query'] !== ''
+                ? '?' . $urlParts['query']
+                : '';
 
         return $origin . $path . $query;
     }
@@ -357,7 +363,7 @@ final class TrustedUrlResolver
         $scheme = strtolower((string) $parts['scheme']);
         $host = strtolower(rtrim(trim((string) $parts['host'], '[]'), '.'));
         $port = isset($parts['port']) ? (int) $parts['port'] : $this->defaultPort($scheme);
-        $authority = $port === $this->defaultPort($scheme) ? $host : ($host . ':' . (string) $port);
+        $authority = $port === $this->defaultPort($scheme) ? $host : $host . ':' . (string) $port;
 
         $path = isset($parts['path']) ? (string) $parts['path'] : '/';
         if ($path === '') {
@@ -427,7 +433,8 @@ final class TrustedUrlResolver
             }
             if ($archiveType === 'category' && (!isset($params['directory']) || $params['directory'] === '')) {
                 $catRow = $this->db->fetchRow(
-                    $this->db->select('mid', 'slug', 'parent')
+                    $this->db
+                        ->select('mid', 'slug', 'parent')
                         ->from('table.metas')
                         ->where('type = ? AND slug = ?', 'category', (string) ($params['slug'] ?? ''))
                         ->limit(1)
@@ -608,7 +615,8 @@ final class TrustedUrlResolver
         }
 
         $rows = $this->db->fetchAll(
-            $this->db->select('mid', 'name', 'slug', 'parent', 'order')
+            $this->db
+                ->select('mid', 'name', 'slug', 'parent', 'order')
                 ->from('table.metas')
                 ->where('type = ?', 'category')
                 ->order('order', Db::SORT_ASC)

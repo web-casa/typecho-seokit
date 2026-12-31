@@ -27,7 +27,13 @@ final class SafeHttpClient
     {
         $clean = TextHelper::sanitizeUrl($url, false);
         if ($clean === '') {
-            return ['ok' => false, 'error' => '目标 URL 格式无效或包含非法字符。', 'host' => '', 'port' => 0, 'ips' => []];
+            return [
+                'ok' => false,
+                'error' => '目标 URL 格式无效或包含非法字符。',
+                'host' => '',
+                'port' => 0,
+                'ips' => []
+            ];
         }
 
         $parts = parse_url($clean);
@@ -62,7 +68,13 @@ final class SafeHttpClient
 
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
             if (!self::isPublicIp($host)) {
-                return ['ok' => false, 'error' => '禁止访问私网或保留 IP 地址。', 'host' => '', 'port' => 0, 'ips' => []];
+                return [
+                    'ok' => false,
+                    'error' => '禁止访问私网或保留 IP 地址。',
+                    'host' => '',
+                    'port' => 0,
+                    'ips' => []
+                ];
             }
 
             return ['ok' => true, 'error' => '', 'host' => $host, 'port' => $port, 'ips' => [$host]];
@@ -80,7 +92,13 @@ final class SafeHttpClient
 
         foreach ($ips as $ip) {
             if (!self::isPublicIp($ip)) {
-                return ['ok' => false, 'error' => '目标域名解析到了私网或保留 IP 地址，已拦截。', 'host' => '', 'port' => 0, 'ips' => []];
+                return [
+                    'ok' => false,
+                    'error' => '目标域名解析到了私网或保留 IP 地址，已拦截。',
+                    'host' => '',
+                    'port' => 0,
+                    'ips' => []
+                ];
             }
         }
 
@@ -189,7 +207,7 @@ final class SafeHttpClient
 
         $responseBody = '';
         $overflow = false;
-        $protocols = $httpsOnly ? CURLPROTO_HTTPS : (CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        $protocols = $httpsOnly ? CURLPROTO_HTTPS : CURLPROTO_HTTP | CURLPROTO_HTTPS;
 
         /** @var array<int, mixed> $opts */
         $opts = [
@@ -209,9 +227,13 @@ final class SafeHttpClient
             CURLOPT_FRESH_CONNECT => true,
             CURLOPT_FORBID_REUSE => true,
             CURLOPT_USERAGENT => 'SEOKit-Typecho/' . ConfigManager::VERSION,
-            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$responseBody, &$overflow, $maxBytes): int {
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (
+                &$responseBody,
+                &$overflow,
+                $maxBytes
+            ): int {
                 $len = strlen($chunk);
-                if (strlen($responseBody) + $len > $maxBytes) {
+                if ((strlen($responseBody) + $len) > $maxBytes) {
                     $overflow = true;
 
                     return 0;
@@ -238,7 +260,12 @@ final class SafeHttpClient
         unset($ch);
 
         if (is_string($primaryIp) && $primaryIp !== '' && !in_array($primaryIp, $check['ips'], true)) {
-            return ['ok' => false, 'status' => 0, 'body' => '', 'error' => '连接目标 IP 与预校验结果不一致，已丢弃响应。'];
+            return [
+                'ok' => false,
+                'status' => 0,
+                'body' => '',
+                'error' => '连接目标 IP 与预校验结果不一致，已丢弃响应。'
+            ];
         }
         if ($overflow) {
             return ['ok' => false, 'status' => $status, 'body' => '', 'error' => '上游响应体超出安全上限。'];
@@ -251,7 +278,7 @@ final class SafeHttpClient
             'ok' => $status >= 200 && $status < 300,
             'status' => $status,
             'body' => $responseBody,
-            'error' => ($status >= 200 && $status < 300) ? '' : sprintf('上游接口返回 HTTP %d。', $status)
+            'error' => $status >= 200 && $status < 300 ? '' : sprintf('上游接口返回 HTTP %d。', $status)
         ];
     }
 

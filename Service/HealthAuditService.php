@@ -58,24 +58,81 @@ final class HealthAuditService
         $now = $now ?? time();
         $dataset = self::scanPublicDataset($db, $options, $now);
 
-        $redirCntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS));
+        $redirCntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
+        . DatabaseMigrator::TABLE_REDIRECTS));
         $redirCnt = is_object($redirCntObj) ? (int) $redirCntObj->cnt : 0;
 
-        $log404CntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_LOGS_404));
+        $log404CntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
+        . DatabaseMigrator::TABLE_LOGS_404));
         $log404Cnt = is_object($log404CntObj) ? (int) $log404CntObj->cnt : 0;
 
         $issueMeta = [
-            'kw_cannibalization' => ['label' => '焦点关键词蚕食', 'severity' => 'high', 'tab' => 'bulk', 'desc' => '多篇公开内容使用相同的焦点关键词'],
-            'broken_or_redirected_links' => ['label' => '死链或指向 301 的站内旧链', 'severity' => 'high', 'tab' => 'links', 'desc' => '正文中包含已失效或被重定向的站内链接'],
-            'canonical_non_self' => ['label' => '非自引用 Canonical', 'severity' => 'medium', 'tab' => 'bulk', 'desc' => '规范地址指向其他 URL，不会进入 Sitemap'],
-            'noindex_public' => ['label' => '公开但设为 noindex', 'severity' => 'medium', 'tab' => 'bulk', 'desc' => '已公开发布但显式禁止搜索引擎收录'],
-            'duplicate_title' => ['label' => '重复 SEO 标题', 'severity' => 'high', 'tab' => 'bulk', 'desc' => '多篇公开内容最终标题完全相同'],
-            'duplicate_desc' => ['label' => '重复 Meta 描述', 'severity' => 'medium', 'tab' => 'bulk', 'desc' => '多篇公开内容自定义描述完全相同'],
-            'missing_desc' => ['label' => '缺少手写 Meta 描述', 'severity' => 'low', 'tab' => 'bulk', 'desc' => '建议补充概括核心价值的手写摘要'],
-            'orphan_posts' => ['label' => '零入链孤岛内容', 'severity' => 'medium', 'tab' => 'links', 'desc' => '没有任何其他公开内容链向此页面'],
-            'missing_img_alt' => ['label' => '图片缺少 Alt 文本', 'severity' => 'low', 'tab' => 'bulk', 'desc' => '正文存在未填写替代文本的图片'],
-            'thin_content' => ['label' => '薄内容风险（<150 字/词）', 'severity' => 'medium', 'tab' => 'bulk', 'desc' => '篇幅过短易陷入已抓取未编入索引'],
-            'stale_cornerstone' => ['label' => '基石长文超过 180 天未更新', 'severity' => 'low', 'tab' => 'bulk', 'desc' => '建议复核时效数据与版本号以维持 AI 引用优势']
+            'kw_cannibalization' => [
+                'label' => '焦点关键词蚕食',
+                'severity' => 'high',
+                'tab' => 'bulk',
+                'desc' => '多篇公开内容使用相同的焦点关键词'
+            ],
+            'broken_or_redirected_links' => [
+                'label' => '死链或指向 301 的站内旧链',
+                'severity' => 'high',
+                'tab' => 'links',
+                'desc' => '正文中包含已失效或被重定向的站内链接'
+            ],
+            'canonical_non_self' => [
+                'label' => '非自引用 Canonical',
+                'severity' => 'medium',
+                'tab' => 'bulk',
+                'desc' => '规范地址指向其他 URL，不会进入 Sitemap'
+            ],
+            'noindex_public' => [
+                'label' => '公开但设为 noindex',
+                'severity' => 'medium',
+                'tab' => 'bulk',
+                'desc' => '已公开发布但显式禁止搜索引擎收录'
+            ],
+            'duplicate_title' => [
+                'label' => '重复 SEO 标题',
+                'severity' => 'high',
+                'tab' => 'bulk',
+                'desc' => '多篇公开内容最终标题完全相同'
+            ],
+            'duplicate_desc' => [
+                'label' => '重复 Meta 描述',
+                'severity' => 'medium',
+                'tab' => 'bulk',
+                'desc' => '多篇公开内容自定义描述完全相同'
+            ],
+            'missing_desc' => [
+                'label' => '缺少手写 Meta 描述',
+                'severity' => 'low',
+                'tab' => 'bulk',
+                'desc' => '建议补充概括核心价值的手写摘要'
+            ],
+            'orphan_posts' => [
+                'label' => '零入链孤岛内容',
+                'severity' => 'medium',
+                'tab' => 'links',
+                'desc' => '没有任何其他公开内容链向此页面'
+            ],
+            'missing_img_alt' => [
+                'label' => '图片缺少 Alt 文本',
+                'severity' => 'low',
+                'tab' => 'bulk',
+                'desc' => '正文存在未填写替代文本的图片'
+            ],
+            'thin_content' => [
+                'label' => '薄内容风险（<150 字/词）',
+                'severity' => 'medium',
+                'tab' => 'bulk',
+                'desc' => '篇幅过短易陷入已抓取未编入索引'
+            ],
+            'stale_cornerstone' => [
+                'label' => '基石长文超过 180 天未更新',
+                'severity' => 'low',
+                'tab' => 'bulk',
+                'desc' => '建议复核时效数据与版本号以维持 AI 引用优势'
+            ]
         ];
 
         $issues = [];
@@ -135,17 +192,30 @@ final class HealthAuditService
         $issue = in_array($issue, self::VALID_ISSUES, true) ? $issue : '';
         $query = TextHelper::trim($query);
 
-        $buildBaseSelect = static function () use ($db, $now, $query) {
-            $sel = $db->select('cid', 'title', 'type')
+        $hasWildcard = strpbrk($query, '%_\\') !== false;
+        $sqlNeedle = $query;
+        if ($hasWildcard) {
+            $sqlNeedle = '';
+            $fragments = preg_split('/[%_\\\\]+/', $query);
+            if (is_array($fragments)) {
+                foreach ($fragments as $frag) {
+                    if (strlen($frag) > strlen($sqlNeedle)) {
+                        $sqlNeedle = $frag;
+                    }
+                }
+            }
+        }
+        $buildBaseSelect = static function () use ($db, $now, $sqlNeedle) {
+            $sel = $db
+                ->select('cid', 'title', 'slug', 'type')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
                 ->where('created <= ?', $now)
                 ->where("(password IS NULL OR password = '')");
-            if ($query !== '') {
-                $escaped = addcslashes($query, '%_\\');
-                $like = '%' . $escaped . '%';
-                $sel->where("(title LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')", $like, $like);
+            if ($sqlNeedle !== '') {
+                $like = '%' . $sqlNeedle . '%';
+                $sel->where('(title LIKE ? OR slug LIKE ?)', $like, $like);
             }
 
             return $sel;
@@ -167,10 +237,24 @@ final class HealthAuditService
                 }
             }
             usort($allMatches, static function (array $a, array $b): int {
-                return ((int) ($b['cid'] ?? 0)) <=> ((int) ($a['cid'] ?? 0));
+                return (int) ($b['cid'] ?? 0) <=> (int) ($a['cid'] ?? 0);
             });
         } else {
             $allMatches = $db->fetchAll($buildBaseSelect()->order('cid', Db::SORT_DESC));
+        }
+
+        // Exact literal substring filter avoids cross-DB LIKE wildcard/ESCAPE incompatibilities
+        // (Typecho Db\Query::filterColumn() erroneously quotes the SQL ESCAPE keyword).
+        if ($query !== '' && $hasWildcard) {
+            $qLower = TextHelper::strtolower($query);
+            $filtered = [];
+            foreach ($allMatches as $r) {
+                $hay = TextHelper::strtolower((string) ($r['title'] ?? '') . ' ' . (string) ($r['slug'] ?? ''));
+                if (strpos($hay, $qLower) !== false) {
+                    $filtered[] = $r;
+                }
+            }
+            $allMatches = $filtered;
         }
 
         $total = count($allMatches);
@@ -204,7 +288,9 @@ final class HealthAuditService
         if ($queryLower !== '') {
             $filtered = [];
             foreach ($items as $item) {
-                $hay = TextHelper::strtolower($item['source_title'] . ' ' . $item['target_path'] . ' ' . $item['detail']);
+                $hay = TextHelper::strtolower(
+                    $item['source_title'] . ' ' . $item['target_path'] . ' ' . $item['detail']
+                );
                 if (strpos($hay, $queryLower) !== false) {
                     $filtered[] = $item;
                 }
@@ -236,7 +322,8 @@ final class HealthAuditService
     {
         $resolver = new TrustedUrlResolver($db, $options);
         $rows = $db->fetchAll(
-            $db->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
@@ -268,7 +355,8 @@ final class HealthAuditService
         $liveIncoming = [];
         try {
             $inRows = $db->fetchAll(
-                $db->select(['target_cid', 'COUNT(DISTINCT source_cid)' => 'cnt'])
+                $db
+                    ->select(['target_cid', 'COUNT(DISTINCT source_cid)' => 'cnt'])
                     ->from('table.' . DatabaseMigrator::TABLE_LINKS)
                     ->group('target_cid')
             );
@@ -285,7 +373,8 @@ final class HealthAuditService
         if ($cids !== []) {
             foreach (array_chunk($cids, 500) as $chunk) {
                 $relRows = $db->fetchAll(
-                    $db->select('r.cid', 'r.mid')
+                    $db
+                        ->select('r.cid', 'r.mid')
                         ->from('table.relationships AS r')
                         ->join('table.metas AS m', 'm.mid = r.mid')
                         ->where('m.type = ?', 'category')
@@ -303,7 +392,8 @@ final class HealthAuditService
         $redirectPrefix = [];
         try {
             $redirRows = $db->fetchAll(
-                $db->select('source_path', 'match_type', 'target_url', 'status_code')
+                $db
+                    ->select('source_path', 'match_type', 'target_url', 'status_code')
                     ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->where('enabled = ?', 1)
             );
@@ -316,9 +406,16 @@ final class HealthAuditService
                     continue;
                 }
                 if ((string) ($rr['match_type'] ?? 'exact') === 'prefix') {
-                    $redirectPrefix[] = ['prefix' => rtrim($sp, '/'), 'target' => (string) ($rr['target_url'] ?? ''), 'code' => (int) ($rr['status_code'] ?? 301)];
+                    $redirectPrefix[] = [
+                        'prefix' => rtrim($sp, '/'),
+                        'target' => (string) ($rr['target_url'] ?? ''),
+                        'code' => (int) ($rr['status_code'] ?? 301)
+                    ];
                 } else {
-                    $redirectExact[$sp] = ['target' => (string) ($rr['target_url'] ?? ''), 'code' => (int) ($rr['status_code'] ?? 301)];
+                    $redirectExact[$sp] = [
+                        'target' => (string) ($rr['target_url'] ?? ''),
+                        'code' => (int) ($rr['status_code'] ?? 301)
+                    ];
                 }
             }
         } catch (Throwable $e) {
@@ -349,7 +446,9 @@ final class HealthAuditService
             }
             $cid = (int) $row['cid'];
             $type = (string) $row['type'];
-            $meta = $type === 'page' ? ($pageMetas[$cid] ?? MetaRepository::emptyMeta('page', $cid)) : ($postMetas[$cid] ?? MetaRepository::emptyMeta('post', $cid));
+            $meta = $type === 'page'
+                ? $pageMetas[$cid] ?? MetaRepository::emptyMeta('page', $cid)
+                : $postMetas[$cid] ?? MetaRepository::emptyMeta('post', $cid);
             $fields = $fieldsMap[$cid] ?? [];
             $selfUrl = $resolver->contentUrl($row, $catsByCid[$cid] ?? []) ?? '';
             if ($selfUrl !== '') {
@@ -375,7 +474,9 @@ final class HealthAuditService
             }
 
             $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace(
-                TextHelper::trim((string) $meta['seo_title']) !== '' ? (string) $meta['seo_title'] : (string) ($row['title'] ?? '')
+                TextHelper::trim((string) $meta['seo_title']) !== ''
+                    ? (string) $meta['seo_title']
+                    : (string) ($row['title'] ?? '')
             ));
             if ($effTitle !== '') {
                 $titleGroups[$effTitle][] = $cid;
@@ -399,12 +500,16 @@ final class HealthAuditService
             }
 
             $metaNoindex = (int) ($meta['robots_noindex'] ?? 0);
-            if ($metaNoindex === 1 || ($metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields))) {
+            if ($metaNoindex === 1 || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields)) {
                 $issueMap['noindex_public'][$cid] = $cid;
             }
 
             $customCanonical = EligibilityPolicy::resolveEffectiveCanonical($meta, $fields);
-            if ($customCanonical !== '' && $selfUrl !== '' && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl)) {
+            if (
+                $customCanonical !== ''
+                && $selfUrl !== ''
+                && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl)
+            ) {
                 $issueMap['canonical_non_self'][$cid] = $cid;
             }
 
@@ -419,7 +524,11 @@ final class HealthAuditService
             }
 
             $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
-            if ((int) ($meta['is_cornerstone'] ?? 0) === 1 && $lastMod > 0 && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS) {
+            if (
+                (int) ($meta['is_cornerstone'] ?? 0) === 1
+                && $lastMod > 0
+                && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS
+            ) {
                 $issueMap['stale_cornerstone'][$cid] = $cid;
             }
 
@@ -532,7 +641,13 @@ final class HealthAuditService
         if (preg_match_all('/<img\b([^>]*)>/i', $rawText, $html) > 0) {
             foreach ($html[1] as $attrs) {
                 if (preg_match('/\balt\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', (string) $attrs, $am) === 1) {
-                    $val = $am[1] !== '' ? $am[1] : ($am[2] ?? '');
+                    if ($am[1] !== '') {
+                        $val = $am[1];
+                    } elseif (isset($am[2])) {
+                        $val = $am[2];
+                    } else {
+                        $val = '';
+                    }
                     if (TextHelper::trim($val) === '') {
                         return true;
                     }
@@ -547,7 +662,20 @@ final class HealthAuditService
 
     private static function shouldSkipPathCheck(string $path): bool
     {
-        foreach (['/category/', '/tag/', '/author/', '/search/', '/page/', '/usr/', '/admin/', '/action/', '/feed', '/sitemap', '/llms.txt', '/robots.txt'] as $skipPrefix) {
+        foreach ([
+            '/category/',
+            '/tag/',
+            '/author/',
+            '/search/',
+            '/page/',
+            '/usr/',
+            '/admin/',
+            '/action/',
+            '/feed',
+            '/sitemap',
+            '/llms.txt',
+            '/robots.txt'
+        ] as $skipPrefix) {
             if (strpos($path, $skipPrefix) === 0) {
                 return true;
             }

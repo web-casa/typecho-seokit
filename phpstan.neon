@@ -11,6 +11,10 @@ parameters:
         - Service
     bootstrapFiles:
         - tests/phpstan-bootstrap.php
+    scanFiles:
+        - stubs/cachekit.php
+        - stubs/speedkit.php
+        - stubs/sitemapexpert.php
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: true
     ignoreErrors: []

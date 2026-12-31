@@ -15,7 +15,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 final class ConfigManager
 {
     public const PLUGIN_NAME = 'SEOKit';
-    public const VERSION = '1.1.0';
+    public const VERSION = '1.1.1';
     public const SCHEMA_VERSION = 2;
 
     public const UI_MODES = ['simple', 'advanced'];
@@ -119,7 +119,7 @@ final class ConfigManager
         });
         try {
             $pluginConfig = $options->plugin(self::PLUGIN_NAME);
-            $raw = (is_object($pluginConfig) && method_exists($pluginConfig, 'toArray'))
+            $raw = is_object($pluginConfig) && method_exists($pluginConfig, 'toArray')
                 ? $pluginConfig->toArray()
                 : (array) $pluginConfig;
         } catch (PluginException $e) {
@@ -128,7 +128,18 @@ final class ConfigManager
             restore_error_handler();
         }
 
-        return self::normalize($raw);
+        if (!is_array($raw)) {
+            return self::defaults();
+        }
+        /** @var array<string, mixed> $clean */
+        $clean = [];
+        foreach ($raw as $k => $v) {
+            if (is_string($k)) {
+                $clean[$k] = $v;
+            }
+        }
+
+        return self::normalize($clean);
     }
 
     /**
@@ -166,12 +177,16 @@ final class ConfigManager
             $max404Logs = 5000;
         }
 
-        $robotsSearch = strtolower(TextHelper::trim(self::toString($input['robotsAiSearchPolicy'] ?? $d['robotsAiSearchPolicy'])));
+        $robotsSearch = strtolower(TextHelper::trim(self::toString(
+            $input['robotsAiSearchPolicy'] ?? $d['robotsAiSearchPolicy']
+        )));
         if (!in_array($robotsSearch, self::ROBOTS_SEARCH_POLICIES, true)) {
             $robotsSearch = 'allow';
         }
 
-        $robotsTrain = strtolower(TextHelper::trim(self::toString($input['robotsAiTrainPolicy'] ?? $d['robotsAiTrainPolicy'])));
+        $robotsTrain = strtolower(TextHelper::trim(self::toString(
+            $input['robotsAiTrainPolicy'] ?? $d['robotsAiTrainPolicy']
+        )));
         if (!in_array($robotsTrain, self::ROBOTS_TRAIN_POLICIES, true)) {
             $robotsTrain = 'allow';
         }
@@ -204,12 +219,20 @@ final class ConfigManager
             $aiModel = 'gpt-4o-mini';
         }
 
-        $breadcrumbSep = TextHelper::substr(TextHelper::trim(self::toString($input['breadcrumbSeparator'] ?? $d['breadcrumbSeparator'])), 0, 8);
+        $breadcrumbSep = TextHelper::substr(
+            TextHelper::trim(self::toString($input['breadcrumbSeparator'] ?? $d['breadcrumbSeparator'])),
+            0,
+            8
+        );
         if ($breadcrumbSep === '') {
             $breadcrumbSep = '›';
         }
 
-        $breadcrumbHome = TextHelper::substr(TextHelper::trim(self::toString($input['breadcrumbHomeLabel'] ?? $d['breadcrumbHomeLabel'])), 0, 32);
+        $breadcrumbHome = TextHelper::substr(
+            TextHelper::trim(self::toString($input['breadcrumbHomeLabel'] ?? $d['breadcrumbHomeLabel'])),
+            0,
+            32
+        );
         if ($breadcrumbHome === '') {
             $breadcrumbHome = '首页';
         }
@@ -218,7 +241,11 @@ final class ConfigManager
             'uiMode' => $uiMode,
             'titleSeparator' => $sep,
             'siteEntityType' => $entityType,
-            'siteEntityName' => TextHelper::substr(TextHelper::cleanUtf8(TextHelper::trim(self::toString($input['siteEntityName'] ?? ''))), 0, 120),
+            'siteEntityName' => TextHelper::substr(
+                TextHelper::cleanUtf8(TextHelper::trim(self::toString($input['siteEntityName'] ?? ''))),
+                0,
+                120
+            ),
             'siteEntityLogo' => TextHelper::sanitizeUrl(self::toString($input['siteEntityLogo'] ?? ''), true),
             'headMode' => $headMode,
             'enableSchema' => self::toFlag($input['enableSchema'] ?? $d['enableSchema']),
@@ -231,15 +258,44 @@ final class ConfigManager
             'enableEditorMetabox' => self::toFlag($input['enableEditorMetabox'] ?? $d['enableEditorMetabox']),
             'enableLlmsTxt' => self::toFlag($input['enableLlmsTxt'] ?? $d['enableLlmsTxt']),
 
-            'homeTitleTemplate' => self::normalizeTemplate($input['homeTitleTemplate'] ?? $d['homeTitleTemplate'], (string) $d['homeTitleTemplate']),
-            'homeDescription' => TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8(self::toString($input['homeDescription'] ?? ''))), 0, 320),
-            'homeKeywords' => TextHelper::substr(TextHelper::collapseWhitespace(TextHelper::cleanUtf8(self::toString($input['homeKeywords'] ?? ''))), 0, 200),
-            'postTitleTemplate' => self::normalizeTemplate($input['postTitleTemplate'] ?? $d['postTitleTemplate'], (string) $d['postTitleTemplate']),
-            'pageTitleTemplate' => self::normalizeTemplate($input['pageTitleTemplate'] ?? $d['pageTitleTemplate'], (string) $d['pageTitleTemplate']),
-            'categoryTitleTemplate' => self::normalizeTemplate($input['categoryTitleTemplate'] ?? $d['categoryTitleTemplate'], (string) $d['categoryTitleTemplate']),
-            'tagTitleTemplate' => self::normalizeTemplate($input['tagTitleTemplate'] ?? $d['tagTitleTemplate'], (string) $d['tagTitleTemplate']),
-            'archiveTitleTemplate' => self::normalizeTemplate($input['archiveTitleTemplate'] ?? $d['archiveTitleTemplate'], (string) $d['archiveTitleTemplate']),
-            'searchTitleTemplate' => self::normalizeTemplate($input['searchTitleTemplate'] ?? $d['searchTitleTemplate'], (string) $d['searchTitleTemplate']),
+            'homeTitleTemplate' => self::normalizeTemplate(
+                $input['homeTitleTemplate'] ?? $d['homeTitleTemplate'],
+                (string) $d['homeTitleTemplate']
+            ),
+            'homeDescription' => TextHelper::substr(
+                TextHelper::collapseWhitespace(TextHelper::cleanUtf8(self::toString($input['homeDescription'] ?? ''))),
+                0,
+                320
+            ),
+            'homeKeywords' => TextHelper::substr(
+                TextHelper::collapseWhitespace(TextHelper::cleanUtf8(self::toString($input['homeKeywords'] ?? ''))),
+                0,
+                200
+            ),
+            'postTitleTemplate' => self::normalizeTemplate(
+                $input['postTitleTemplate'] ?? $d['postTitleTemplate'],
+                (string) $d['postTitleTemplate']
+            ),
+            'pageTitleTemplate' => self::normalizeTemplate(
+                $input['pageTitleTemplate'] ?? $d['pageTitleTemplate'],
+                (string) $d['pageTitleTemplate']
+            ),
+            'categoryTitleTemplate' => self::normalizeTemplate(
+                $input['categoryTitleTemplate'] ?? $d['categoryTitleTemplate'],
+                (string) $d['categoryTitleTemplate']
+            ),
+            'tagTitleTemplate' => self::normalizeTemplate(
+                $input['tagTitleTemplate'] ?? $d['tagTitleTemplate'],
+                (string) $d['tagTitleTemplate']
+            ),
+            'archiveTitleTemplate' => self::normalizeTemplate(
+                $input['archiveTitleTemplate'] ?? $d['archiveTitleTemplate'],
+                (string) $d['archiveTitleTemplate']
+            ),
+            'searchTitleTemplate' => self::normalizeTemplate(
+                $input['searchTitleTemplate'] ?? $d['searchTitleTemplate'],
+                (string) $d['searchTitleTemplate']
+            ),
             'enableMetaKeywords' => self::toFlag($input['enableMetaKeywords'] ?? $d['enableMetaKeywords']),
             'sameAsLinks' => TextHelper::parseMultilineUrls(self::toString($input['sameAsLinks'] ?? '')),
             'twitterHandle' => $twitter,
@@ -255,7 +311,9 @@ final class ConfigManager
             'autoPrependBreadcrumbs' => self::toFlag($input['autoPrependBreadcrumbs'] ?? $d['autoPrependBreadcrumbs']),
 
             'enableRedirects' => self::toFlag($input['enableRedirects'] ?? $d['enableRedirects']),
-            'enableAutoRedirectOnSlugChange' => self::toFlag($input['enableAutoRedirectOnSlugChange'] ?? $d['enableAutoRedirectOnSlugChange']),
+            'enableAutoRedirectOnSlugChange' => self::toFlag(
+                $input['enableAutoRedirectOnSlugChange'] ?? $d['enableAutoRedirectOnSlugChange']
+            ),
             'allowExternalRedirects' => self::toFlag($input['allowExternalRedirects'] ?? $d['allowExternalRedirects']),
             'enable404Monitor' => self::toFlag($input['enable404Monitor'] ?? $d['enable404Monitor']),
             'max404Logs' => $max404Logs,
@@ -265,7 +323,11 @@ final class ConfigManager
             'enableMarkdownDelivery' => self::toFlag($input['enableMarkdownDelivery'] ?? $d['enableMarkdownDelivery']),
             'enableAiAssistant' => self::toFlag($input['enableAiAssistant'] ?? $d['enableAiAssistant']),
             'aiApiEndpoint' => $aiEndpoint,
-            'aiApiKey' => (string) preg_replace('/[\r\n\t ]+/', '', TextHelper::trim(self::toString($input['aiApiKey'] ?? ''))),
+            'aiApiKey' => (string) preg_replace(
+                '/[\r\n\t ]+/',
+                '',
+                TextHelper::trim(self::toString($input['aiApiKey'] ?? ''))
+            ),
             'aiApiKeyOrigin' => TextHelper::trim(self::toString($input['aiApiKeyOrigin'] ?? '')),
             'aiModel' => $aiModel,
 
@@ -334,11 +396,19 @@ final class ConfigManager
                 return 'AI 接口地址必须为合法的 HTTPS URL（禁止 http:// 与 userinfo；请求期还将执行 DNS 公网 IP 防 SSRF 校验）。';
             }
             $host = strtolower(rtrim(trim((string) (parse_url($safe, PHP_URL_HOST) ?? ''), '[]'), '.'));
-            if ($host === 'localhost' || substr($host, -10) === '.localhost' || (filter_var($host, FILTER_VALIDATE_IP) !== false && !SafeHttpClient::isPublicIp($host))) {
+            if (
+                $host === 'localhost'
+                || substr($host, -10) === '.localhost'
+                || filter_var($host, FILTER_VALIDATE_IP) !== false && !SafeHttpClient::isPublicIp($host)
+            ) {
                 return 'AI 接口地址禁止指向 localhost 或私网/保留 IP 地址。';
             }
         }
-        if (isset($input['_aiKeyUnboundByOriginChange']) && self::toFlag($input['_aiKeyUnboundByOriginChange']) === 1 && $enableAi) {
+        if (
+            isset($input['_aiKeyUnboundByOriginChange'])
+            && self::toFlag($input['_aiKeyUnboundByOriginChange']) === 1
+            && $enableAi
+        ) {
             return '检测到 AI 接口域名已变更，旧 API Key 已自动解绑；请重新填写新服务地址对应的 API Key 后再启用。';
         }
         if ($enableAi && $aiEndpoint === '') {
@@ -406,6 +476,7 @@ final class ConfigManager
         }
         Helper::configPlugin(self::PLUGIN_NAME, $normalized);
         PublicCache::bumpVersion();
+        EcosystemBridge::purgeSpeedKitAll();
 
         return [
             'normalized' => $normalized,
@@ -494,7 +565,13 @@ final class ConfigManager
     public static function exportSafe(array $config): array
     {
         $safe = $config;
-        unset($safe['aiApiKey'], $safe['aiApiKeyOrigin'], $safe['aiApiEndpoint'], $safe['indexNowKey'], $safe['baiduPushToken']);
+        unset(
+            $safe['aiApiKey'],
+            $safe['aiApiKeyOrigin'],
+            $safe['aiApiEndpoint'],
+            $safe['indexNowKey'],
+            $safe['baiduPushToken']
+        );
 
         return $safe;
     }
@@ -508,7 +585,7 @@ final class ConfigManager
             return $value ? 1 : 0;
         }
         if (is_int($value) || is_float($value)) {
-            return ((int) $value) !== 0 ? 1 : 0;
+            return (int) $value !== 0 ? 1 : 0;
         }
         if (is_array($value)) {
             return in_array('1', $value, true) || in_array(1, $value, true) ? 1 : 0;

@@ -86,26 +86,48 @@ abstract class TypechoSqliteTestCase extends TestCase
             'archive' => ['url' => '/blog/', 'widget' => '\Widget\Archive', 'action' => 'render'],
             'do' => ['url' => '/action/[action:alpha]', 'widget' => '\Widget\Action', 'action' => 'action'],
             'post' => ['url' => '/archives/[cid:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'attachment' => ['url' => '/attachment/[cid:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
+            'attachment' => [
+                'url' => '/attachment/[cid:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
             'category' => ['url' => '/category/[slug]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
             'tag' => ['url' => '/tag/[slug]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
             'author' => ['url' => '/author/[uid:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
             'search' => ['url' => '/search/[keywords]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
             'index_page' => ['url' => '/page/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'category_page' => ['url' => '/category/[slug]/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
+            'category_page' => [
+                'url' => '/category/[slug]/[page:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
             'tag_page' => ['url' => '/tag/[slug]/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'author_page' => ['url' => '/author/[uid:digital]/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'archive_year_page' => ['url' => '/[year:digital:4]/page/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'archive_month_page' => ['url' => '/[year:digital:4]/[month:digital:2]/page/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'archive_day_page' => ['url' => '/[year:digital:4]/[month:digital:2]/[day:digital:2]/page/[page:digital]/', 'widget' => '\Widget\Archive', 'action' => 'render'],
+            'author_page' => [
+                'url' => '/author/[uid:digital]/[page:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
+            'archive_year_page' => [
+                'url' => '/[year:digital:4]/page/[page:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
+            'archive_month_page' => [
+                'url' => '/[year:digital:4]/[month:digital:2]/page/[page:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
+            'archive_day_page' => [
+                'url' => '/[year:digital:4]/[month:digital:2]/[day:digital:2]/page/[page:digital]/',
+                'widget' => '\Widget\Archive',
+                'action' => 'render'
+            ],
             'feed' => ['url' => '/feed[feed:string:0]', 'widget' => '\Widget\Archive', 'action' => 'feed'],
             'page' => ['url' => '/[slug].html', 'widget' => '\Widget\Archive', 'action' => 'render']
         ];
 
         $encode = static function (array $value): string {
-            return version_compare(Common::VERSION, '1.3.0', '>=')
-                ? (string) json_encode($value)
-                : serialize($value);
+            return version_compare(Common::VERSION, '1.3.0', '>=') ? (string) json_encode($value) : serialize($value);
         };
 
         $defaults = [
@@ -137,15 +159,15 @@ abstract class TypechoSqliteTestCase extends TestCase
             );
             if ($exists) {
                 $this->db->query(
-                    $this->db->update('table.options')
+                    $this->db
+                        ->update('table.options')
                         ->rows(['value' => $value])
                         ->where('name = ? AND user = ?', $name, 0)
                 );
             } else {
-                $this->db->query(
-                    $this->db->insert('table.options')
-                        ->rows(['name' => $name, 'user' => 0, 'value' => $value])
-                );
+                $this->db->query($this->db
+                    ->insert('table.options')
+                    ->rows(['name' => $name, 'user' => 0, 'value' => $value]));
             }
         }
 
@@ -186,9 +208,7 @@ abstract class TypechoSqliteTestCase extends TestCase
             'parent' => 0
         ];
 
-        return (int) $this->db->query(
-            $this->db->insert('table.contents')->rows(array_merge($defaults, $row))
-        );
+        return (int) $this->db->query($this->db->insert('table.contents')->rows(array_merge($defaults, $row)));
     }
 
     /**
@@ -209,9 +229,7 @@ abstract class TypechoSqliteTestCase extends TestCase
             'authCode' => bin2hex(random_bytes(16))
         ];
 
-        return (int) $this->db->query(
-            $this->db->insert('table.users')->rows(array_merge($defaults, $row))
-        );
+        return (int) $this->db->query($this->db->insert('table.users')->rows(array_merge($defaults, $row)));
     }
 
     /**
@@ -229,15 +247,11 @@ abstract class TypechoSqliteTestCase extends TestCase
             'parent' => 0
         ];
 
-        return (int) $this->db->query(
-            $this->db->insert('table.metas')->rows(array_merge($defaults, $row))
-        );
+        return (int) $this->db->query($this->db->insert('table.metas')->rows(array_merge($defaults, $row)));
     }
 
     protected function attachMeta(int $cid, int $mid): void
     {
-        $this->db->query(
-            $this->db->insert('table.relationships')->rows(['cid' => $cid, 'mid' => $mid])
-        );
+        $this->db->query($this->db->insert('table.relationships')->rows(['cid' => $cid, 'mid' => $mid]));
     }
 }

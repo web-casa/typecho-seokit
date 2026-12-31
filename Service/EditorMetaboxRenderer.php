@@ -71,18 +71,27 @@ final class EditorMetaboxRenderer
                 <label class="typecho-label">SEOKit 实时评分</label>
                 <div class="seokit-sidebar-scores">
                     <button type="button" class="seokit-score-pill" data-seokit-jump="seo">
-                        <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml($seoBucket); ?>" id="seokit-side-seo-dot"></span>
+                        <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(
+                            $seoBucket
+                        ); ?>" id="seokit-side-seo-dot"></span>
                         <span>SEO</span>
-                        <strong class="seokit-tabular" id="seokit-side-seo-score"><?php echo TextHelper::escHtml($seoLabel); ?></strong>
+                        <strong class="seokit-tabular" id="seokit-side-seo-score"><?php echo TextHelper::escHtml(
+                            $seoLabel
+                        ); ?></strong>
                     </button>
                     <button type="button" class="seokit-score-pill" data-seokit-jump="readability">
-                        <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml($readBucket); ?>" id="seokit-side-read-dot"></span>
+                        <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(
+                            $readBucket
+                        ); ?>" id="seokit-side-read-dot"></span>
                         <span>可读/GEO</span>
-                        <strong class="seokit-tabular" id="seokit-side-read-score"><?php echo TextHelper::escHtml($readLabel); ?></strong>
+                        <strong class="seokit-tabular" id="seokit-side-read-score"><?php echo TextHelper::escHtml(
+                            $readLabel
+                        ); ?></strong>
                     </button>
                 </div>
                 <label class="seokit-corner-toggle">
-                    <input type="checkbox" id="seokit-side-cornerstone" value="1"<?php echo $isCorner ? ' checked' : ''; ?> />
+                    <input type="checkbox" id="seokit-side-cornerstone" value="1"<?php echo
+                        $isCorner ? ' checked' : ''; ?> />
                     <span>设为基石内容（Cornerstone）</span>
                 </label>
             </section>
@@ -115,7 +124,16 @@ final class EditorMetaboxRenderer
             $objectType = $script === 'manage-pages.php' ? 'page' : 'post';
             $db = Db::get();
             $rows = $db->fetchAll(
-                $db->select('object_id', 'seo_score', 'readability_score', 'incoming_links', 'outgoing_links', 'robots_noindex', 'is_cornerstone')
+                $db
+                    ->select(
+                        'object_id',
+                        'seo_score',
+                        'readability_score',
+                        'incoming_links',
+                        'outgoing_links',
+                        'robots_noindex',
+                        'is_cornerstone'
+                    )
                     ->from('table.' . DatabaseMigrator::TABLE_META)
                     ->where('object_type = ?', $objectType)
                     ->order('object_id', Db::SORT_DESC)
@@ -260,11 +278,16 @@ final class EditorMetaboxRenderer
             $siteName = is_string($options->title) ? TextHelper::trim($options->title) : '';
             $siteDesc = is_string($options->description) ? TextHelper::trim($options->description) : '';
             $sep = (string) $config['titleSeparator'];
-            $defaultTitleTpl = $objectType === 'page' ? (string) $config['pageTitleTemplate'] : (string) $config['postTitleTemplate'];
-            $schemaOptions = $objectType === 'page' ? SchemaGraphBuilder::PAGE_SCHEMA_TYPES : SchemaGraphBuilder::POST_SCHEMA_TYPES;
+            $defaultTitleTpl = $objectType === 'page'
+                ? (string) $config['pageTitleTemplate']
+                : (string) $config['postTitleTemplate'];
+            $schemaOptions = $objectType === 'page'
+                ? SchemaGraphBuilder::PAGE_SCHEMA_TYPES
+                : SchemaGraphBuilder::POST_SCHEMA_TYPES;
             $attachmentImages = self::fetchContentImageAttachments($db, $options, $cid);
 
-            $hasAi = (int) $config['enableAiAssistant'] === 1
+            $hasAi =
+                (int) $config['enableAiAssistant'] === 1
                 && (string) $config['aiApiEndpoint'] !== ''
                 && (string) $config['aiApiKey'] !== '';
 
@@ -290,9 +313,12 @@ final class EditorMetaboxRenderer
             $seoScore = (int) ($meta['seo_score'] ?? -1);
             $readScore = (int) ($meta['readability_score'] ?? -1);
             ?>
-            <section class="seokit-metabox" id="seokit-metabox" data-seokit-config="<?php echo TextHelper::escHtml($bootstrapJson); ?>">
+            <section class="seokit-metabox" id="seokit-metabox" data-seokit-config="<?php echo TextHelper::escHtml(
+                $bootstrapJson
+            ); ?>">
                 <input type="hidden" name="seokit[_present]" value="1" />
-                <input type="hidden" name="seokit[is_cornerstone]" id="seokit-cornerstone" value="<?php echo (int) ($meta['is_cornerstone'] ?? 0); ?>" />
+                <input type="hidden" name="seokit[is_cornerstone]" id="seokit-cornerstone" value="<?php echo
+                    (int) ($meta['is_cornerstone'] ?? 0); ?>" />
                 <div class="seokit-metabox-head">
                     <div class="seokit-brand">
                         <span class="seokit-brand-mark" aria-hidden="true">S</span>
@@ -303,17 +329,23 @@ final class EditorMetaboxRenderer
                     </div>
                     <div class="seokit-head-badges">
                         <span class="seokit-head-badge" id="seokit-top-seo-badge">
-                            <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket($seoScore)); ?>" id="seokit-top-seo-dot"></span>
-                            SEO <strong class="seokit-tabular" id="seokit-top-seo-score"><?php echo $seoScore >= 0 ? $seoScore : '--'; ?></strong>
+                            <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket(
+                                $seoScore
+                            )); ?>" id="seokit-top-seo-dot"></span>
+                            SEO <strong class="seokit-tabular" id="seokit-top-seo-score"><?php echo
+                                $seoScore >= 0 ? $seoScore : '--'; ?></strong>
                         </span>
                         <span class="seokit-head-badge" id="seokit-top-read-badge">
-                            <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket($readScore)); ?>" id="seokit-top-read-dot"></span>
-                            可读/GEO <strong class="seokit-tabular" id="seokit-top-read-score"><?php echo $readScore >= 0 ? $readScore : '--'; ?></strong>
+                            <span class="seokit-dot seokit-dot-<?php echo TextHelper::escHtml(ContentAnalyzer::scoreBucket(
+                                $readScore
+                            )); ?>" id="seokit-top-read-dot"></span>
+                            可读/GEO <strong class="seokit-tabular" id="seokit-top-read-score"><?php echo
+                                $readScore >= 0 ? $readScore : '--'; ?></strong>
                         </span>
                     </div>
                 </div>
 
-                <?php if ($isFromDraft) : ?>
+                <?php if ($isFromDraft): ?>
                     <div class="seokit-notice-banner">
                         当前展示的是未发布修订草稿的 SEO 设置；保存草稿不会影响线上已发布版本，正式发布后才会合并生效。
                     </div>
@@ -357,8 +389,12 @@ final class EditorMetaboxRenderer
                             <div class="seokit-serp-cite">
                                 <span class="seokit-serp-favicon" aria-hidden="true">G</span>
                                 <div class="seokit-serp-site-meta">
-                                    <span class="seokit-serp-sitename" id="seokit-serp-sitename"><?php echo TextHelper::escHtml($siteName !== '' ? $siteName : '站点名称'); ?></span>
-                                    <span class="seokit-serp-url" id="seokit-serp-url"><?php echo TextHelper::escHtml($siteUrl !== '' ? $siteUrl : 'https://example.com'); ?></span>
+                                    <span class="seokit-serp-sitename" id="seokit-serp-sitename"><?php echo TextHelper::escHtml(
+                                        $siteName !== '' ? $siteName : '站点名称'
+                                    ); ?></span>
+                                    <span class="seokit-serp-url" id="seokit-serp-url"><?php echo TextHelper::escHtml(
+                                        $siteUrl !== '' ? $siteUrl : 'https://example.com'
+                                    ); ?></span>
                                 </div>
                             </div>
                             <div class="seokit-serp-title" id="seokit-serp-title"></div>
@@ -372,13 +408,17 @@ final class EditorMetaboxRenderer
                             <span class="seokit-px-meta seokit-tabular" id="seokit-title-px">0px / 600px</span>
                         </div>
                         <div class="seokit-pill-bar" data-target="seokit-seo-title">
-                            <?php foreach ($tokens as $tk) : ?>
-                                <button type="button" class="seokit-var-pill" data-token="<?php echo TextHelper::escHtml($tk['token']); ?>">+ <?php echo TextHelper::escHtml($tk['label']); ?></button>
+                            <?php foreach ($tokens as $tk): ?>
+                                <button type="button" class="seokit-var-pill" data-token="<?php echo TextHelper::escHtml(
+                                    $tk['token']
+                                ); ?>">+ <?php echo TextHelper::escHtml($tk['label']); ?></button>
                             <?php endforeach; ?>
                         </div>
                         <input type="text" id="seokit-seo-title" name="seokit[seo_title]" class="seokit-input"
                                value="<?php echo TextHelper::escHtml((string) $meta['seo_title']); ?>"
-                               placeholder="留空默认使用模板：<?php echo TextHelper::escHtml($defaultTitleTpl); ?>" autocomplete="off" />
+                               placeholder="留空默认使用模板：<?php echo TextHelper::escHtml(
+                                   $defaultTitleTpl
+                               ); ?>" autocomplete="off" />
                         <div class="seokit-meter"><span class="seokit-meter-fill" id="seokit-title-meter"></span></div>
                     </div>
 
@@ -388,9 +428,11 @@ final class EditorMetaboxRenderer
                             <span class="seokit-px-meta seokit-tabular" id="seokit-desc-px">0px / 960px</span>
                         </div>
                         <textarea id="seokit-seo-desc" name="seokit[seo_desc]" rows="3" class="seokit-textarea"
-                                  placeholder="建议 50-120 字，直截了当说明核心价值并自然融入焦点关键词。留空自动截取正文摘要。"><?php echo TextHelper::escHtml((string) $meta['seo_desc']); ?></textarea>
+                                  placeholder="建议 50-120 字，直截了当说明核心价值并自然融入焦点关键词。留空自动截取正文摘要。"><?php echo TextHelper::escHtml(
+                                      (string) $meta['seo_desc']
+                                  ); ?></textarea>
                         <div class="seokit-meter"><span class="seokit-meter-fill" id="seokit-desc-meter"></span></div>
-                        <?php if ($hasAi) : ?>
+                        <?php if ($hasAi): ?>
                             <div class="seokit-ai-row">
                                 <button type="button" class="seokit-btn-ghost" id="seokit-ai-draft-btn">✨ AI 生成标题与摘要草案</button>
                                 <span class="seokit-ai-hint" id="seokit-ai-status" aria-live="polite">将发送当前标题与正文前 1500 字至管理员配置的 HTTPS AI 服务。</span>
@@ -409,23 +451,41 @@ final class EditorMetaboxRenderer
                             <div class="seokit-field">
                                 <label for="seokit-robots-noindex">搜索引擎收录指令</label>
                                 <select id="seokit-robots-noindex" name="seokit[robots_noindex]" class="seokit-select">
-                                    <option value="0"<?php echo $robotsVal === 0 ? ' selected' : ''; ?>>跟随全局默认</option>
-                                    <option value="2"<?php echo $robotsVal === 2 ? ' selected' : ''; ?>>强制允许索引（index）</option>
-                                    <option value="1"<?php echo $robotsVal === 1 ? ' selected' : ''; ?>>禁止索引（noindex）</option>
+                                    <option value="0"<?php echo
+                                        $robotsVal === 0 ? ' selected' : ''; ?>>跟随全局默认</option>
+                                    <option value="2"<?php echo
+                                        $robotsVal === 2 ? ' selected' : ''; ?>>强制允许索引（index）</option>
+                                    <option value="1"<?php echo
+                                        $robotsVal === 1 ? ' selected' : ''; ?>>禁止索引（noindex）</option>
                                 </select>
                             </div>
                             <div class="seokit-field">
                                 <label for="seokit-sitemap-exclude">Sitemap 收录联动</label>
                                 <select id="seokit-sitemap-exclude" name="seokit[sitemap_exclude]" class="seokit-select">
-                                    <option value="0"<?php echo (int) ($meta['sitemap_exclude'] ?? 0) === 0 ? ' selected' : ''; ?>>允许进入 Sitemap</option>
-                                    <option value="1"<?php echo (int) ($meta['sitemap_exclude'] ?? 0) === 1 ? ' selected' : ''; ?>>从 Sitemap 排除</option>
+                                    <option value="0"<?php echo
+                                        (int) ($meta['sitemap_exclude'] ?? 0) === 0
+                                            ? ' selected'
+                                            : ''; ?>>允许进入 Sitemap</option>
+                                    <option value="1"<?php echo
+                                        (int) ($meta['sitemap_exclude'] ?? 0) === 1
+                                            ? ' selected'
+                                            : ''; ?>>从 Sitemap 排除</option>
                                 </select>
                             </div>
                         </div>
                         <div class="seokit-check-row">
-                            <label><input type="hidden" name="seokit[robots_nofollow]" value="0" /><input type="checkbox" name="seokit[robots_nofollow]" value="1"<?php echo (int) ($meta['robots_nofollow'] ?? 0) === 1 ? ' checked' : ''; ?> /> nofollow（不传递页面链接权重）</label>
-                            <label><input type="hidden" name="seokit[robots_noarchive]" value="0" /><input type="checkbox" name="seokit[robots_noarchive]" value="1"<?php echo (int) ($meta['robots_noarchive'] ?? 0) === 1 ? ' checked' : ''; ?> /> noarchive（不展示快照）</label>
-                            <label><input type="hidden" name="seokit[robots_nosnippet]" value="0" /><input type="checkbox" name="seokit[robots_nosnippet]" value="1"<?php echo (int) ($meta['robots_nosnippet'] ?? 0) === 1 ? ' checked' : ''; ?> /> nosnippet（不展示摘要片段）</label>
+                            <label><input type="hidden" name="seokit[robots_nofollow]" value="0" /><input type="checkbox" name="seokit[robots_nofollow]" value="1"<?php echo
+                                (int) ($meta['robots_nofollow'] ?? 0) === 1
+                                    ? ' checked'
+                                    : ''; ?> /> nofollow（不传递页面链接权重）</label>
+                            <label><input type="hidden" name="seokit[robots_noarchive]" value="0" /><input type="checkbox" name="seokit[robots_noarchive]" value="1"<?php echo
+                                (int) ($meta['robots_noarchive'] ?? 0) === 1
+                                    ? ' checked'
+                                    : ''; ?> /> noarchive（不展示快照）</label>
+                            <label><input type="hidden" name="seokit[robots_nosnippet]" value="0" /><input type="checkbox" name="seokit[robots_nosnippet]" value="1"<?php echo
+                                (int) ($meta['robots_nosnippet'] ?? 0) === 1
+                                    ? ' checked'
+                                    : ''; ?> /> nosnippet（不展示摘要片段）</label>
                         </div>
                         <div class="seokit-field-grid">
                             <div class="seokit-field">
@@ -464,8 +524,9 @@ final class EditorMetaboxRenderer
                     <div class="seokit-field">
                         <label for="seokit-schema-type">本页 Schema 内容类型</label>
                         <select id="seokit-schema-type" name="seokit[schema_type]" class="seokit-select">
-                            <?php foreach ($schemaOptions as $val => $label) : ?>
-                                <option value="<?php echo TextHelper::escHtml($val); ?>"<?php echo (string) ($meta['schema_type'] ?? '') === $val ? ' selected' : ''; ?>>
+                            <?php foreach ($schemaOptions as $val => $label): ?>
+                                <option value="<?php echo TextHelper::escHtml($val); ?>"<?php echo
+                                    (string) ($meta['schema_type'] ?? '') === $val ? ' selected' : ''; ?>>
                                     <?php echo TextHelper::escHtml($label); ?>
                                 </option>
                             <?php endforeach; ?>
@@ -485,7 +546,9 @@ final class EditorMetaboxRenderer
                                     <span id="seokit-og-img-empty">未设置分享图（将自动回退正文首图或全局默认图）</span>
                                 </div>
                                 <div class="seokit-og-body">
-                                    <div class="seokit-og-domain" id="seokit-og-domain"><?php echo TextHelper::escHtml($ogDomain); ?></div>
+                                    <div class="seokit-og-domain" id="seokit-og-domain"><?php echo TextHelper::escHtml(
+                                        $ogDomain
+                                    ); ?></div>
                                     <div class="seokit-og-title" id="seokit-og-title-preview"></div>
                                     <div class="seokit-og-desc" id="seokit-og-desc-preview"></div>
                                 </div>
@@ -497,12 +560,16 @@ final class EditorMetaboxRenderer
                                 <input type="text" id="seokit-og-image" name="seokit[og_image]" class="seokit-input"
                                        value="<?php echo TextHelper::escHtml((string) $meta['og_image']); ?>"
                                        placeholder="https://...（推荐 1200×630）" autocomplete="off" spellcheck="false" />
-                                <?php if ($attachmentImages !== []) : ?>
+                                <?php if ($attachmentImages !== []): ?>
                                     <div class="seokit-att-picker">
                                         <span>从本文附件选择：</span>
-                                        <?php foreach ($attachmentImages as $att) : ?>
-                                            <button type="button" class="seokit-att-thumb" data-url="<?php echo TextHelper::escHtml($att['url']); ?>" title="<?php echo TextHelper::escHtml($att['name']); ?>">
-                                                <img src="<?php echo TextHelper::escHtml($att['url']); ?>" alt="<?php echo TextHelper::escHtml($att['name']); ?>" />
+                                        <?php foreach ($attachmentImages as $att): ?>
+                                            <button type="button" class="seokit-att-thumb" data-url="<?php echo TextHelper::escHtml(
+                                                $att['url']
+                                            ); ?>" title="<?php echo TextHelper::escHtml($att['name']); ?>">
+                                                <img src="<?php echo TextHelper::escHtml(
+                                                    $att['url']
+                                                ); ?>" alt="<?php echo TextHelper::escHtml($att['name']); ?>" />
                                             </button>
                                         <?php endforeach; ?>
                                     </div>
@@ -517,14 +584,25 @@ final class EditorMetaboxRenderer
                             <div class="seokit-field">
                                 <label for="seokit-og-desc">自定义社交描述（可选）</label>
                                 <textarea id="seokit-og-desc" name="seokit[og_desc]" rows="2" class="seokit-textarea"
-                                          placeholder="留空默认复用 Meta 描述"><?php echo TextHelper::escHtml((string) $meta['og_desc']); ?></textarea>
+                                          placeholder="留空默认复用 Meta 描述"><?php echo TextHelper::escHtml(
+                                              (string) $meta['og_desc']
+                                          ); ?></textarea>
                             </div>
                             <div class="seokit-field">
                                 <label for="seokit-twitter-card">X（Twitter）卡片类型</label>
                                 <select id="seokit-twitter-card" name="seokit[twitter_card]" class="seokit-select">
-                                    <option value=""<?php echo (string) ($meta['twitter_card'] ?? '') === '' ? ' selected' : ''; ?>>自动（有图大图 / 无图摘要）</option>
-                                    <option value="summary_large_image"<?php echo (string) ($meta['twitter_card'] ?? '') === 'summary_large_image' ? ' selected' : ''; ?>>大图卡片（summary_large_image）</option>
-                                    <option value="summary"<?php echo (string) ($meta['twitter_card'] ?? '') === 'summary' ? ' selected' : ''; ?>>小图摘要（summary）</option>
+                                    <option value=""<?php echo
+                                        (string) ($meta['twitter_card'] ?? '') === ''
+                                            ? ' selected'
+                                            : ''; ?>>自动（有图大图 / 无图摘要）</option>
+                                    <option value="summary_large_image"<?php echo
+                                        (string) ($meta['twitter_card'] ?? '') === 'summary_large_image'
+                                            ? ' selected'
+                                            : ''; ?>>大图卡片（summary_large_image）</option>
+                                    <option value="summary"<?php echo
+                                        (string) ($meta['twitter_card'] ?? '') === 'summary'
+                                            ? ' selected'
+                                            : ''; ?>>小图摘要（summary）</option>
                                 </select>
                             </div>
                         </div>
@@ -576,7 +654,8 @@ final class EditorMetaboxRenderer
             return [];
         }
         $rows = $db->fetchAll(
-            $db->select('title', 'text')
+            $db
+                ->select('title', 'text')
                 ->from('table.contents')
                 ->where('type = ? AND parent = ?', 'attachment', $cid)
                 ->order('order', Db::SORT_ASC)
@@ -627,7 +706,7 @@ final class EditorMetaboxRenderer
         if (isset($widget->cid) && is_numeric($widget->cid) && (int) $widget->cid > 0) {
             return (int) $widget->cid;
         }
-        $req = method_exists($widget, '___request') ? $widget->___request() : ($widget->request ?? null);
+        $req = method_exists($widget, '___request') ? $widget->___request() : $widget->request ?? null;
         if (is_object($req) && method_exists($req, 'get')) {
             $raw = $req->get('cid');
             if (is_numeric($raw) && (int) $raw > 0) {

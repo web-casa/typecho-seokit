@@ -24,7 +24,6 @@
   },
   "require-dev": {
     "dealerdirect/phpcodesniffer-composer-installer": "^1.0",
-    "friendsofphp/php-cs-fixer": "^3.68",
     "phpcompatibility/php-compatibility": "dev-develop",
     "phpstan/phpstan": "^2.1",
     "phpstan/phpstan-strict-rules": "^2.0",
@@ -48,8 +47,11 @@
     "sort-packages": true
   },
   "scripts": {
-    "cs": "php-cs-fixer fix --dry-run --diff",
-    "cs:fix": "php-cs-fixer fix",
+    "fmt": "mago format",
+    "fmt:check": "mago format --check",
+    "lint": "mago lint",
+    "mago:analyze": "mago analyze --minimum-fail-level error",
+    "phpantom": "phpantom_lsp analyze --severity warning --no-colour",
     "phpcompat": "phpcs",
     "phpstan": "phpstan analyse --no-progress",
     "test": "phpunit",

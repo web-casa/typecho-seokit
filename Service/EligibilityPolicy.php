@@ -313,9 +313,10 @@ final class EligibilityPolicy
             $host = strtolower(rtrim(trim((string) $parts['host'], '[]'), '.'));
             $defaultPort = $scheme === 'https' ? 443 : 80;
             $port = isset($parts['port']) ? (int) $parts['port'] : $defaultPort;
-            $prefix = $scheme . '://' . ($port === $defaultPort ? $host : ($host . ':' . (string) $port));
+            $prefix = $scheme . '://' . ($port === $defaultPort ? $host : $host . ':' . (string) $port);
         }
-        $query = isset($parts['query']) && is_string($parts['query']) && $parts['query'] !== '' ? ('?' . $parts['query']) : '';
+        $query =
+            isset($parts['query']) && is_string($parts['query']) && $parts['query'] !== '' ? '?' . $parts['query'] : '';
 
         return $prefix . $path . $query;
     }

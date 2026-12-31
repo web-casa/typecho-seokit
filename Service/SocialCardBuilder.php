@@ -119,7 +119,8 @@ final class SocialCardBuilder
         }
         if ($type === 'article') {
             if ($published !== '') {
-                $tags[] = '<meta property="article:published_time" content="' . TextHelper::escHtml($published) . '" />';
+                $tags[] =
+                    '<meta property="article:published_time" content="' . TextHelper::escHtml($published) . '" />';
             }
             if ($modified !== '') {
                 $tags[] = '<meta property="article:modified_time" content="' . TextHelper::escHtml($modified) . '" />';
@@ -159,7 +160,9 @@ final class SocialCardBuilder
             }
         }
 
-        if (preg_match_all('/<img\b[^>]*\b(?:data-src|src)\s*=\s*["\']([^"\']+)["\'][^>]*>/i', $raw, $htmlMatches) > 0) {
+        if (
+            preg_match_all('/<img\b[^>]*\b(?:data-src|src)\s*=\s*["\']([^"\']+)["\'][^>]*>/i', $raw, $htmlMatches) > 0
+        ) {
             foreach ($htmlMatches[1] as $src) {
                 $url = TextHelper::sanitizeUrl((string) $src, true);
                 if ($url !== '' && !self::isTrackerOrInlineImage($url)) {

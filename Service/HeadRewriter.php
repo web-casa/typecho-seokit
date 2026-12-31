@@ -46,12 +46,18 @@ final class HeadRewriter
             if ($headStart === false) {
                 return $buffer;
             }
-            $headOpenEnd = strpos($buffer, '>', $headStart);
+            $headOpenEnd = strpos($buffer, '>', max(0, $headStart));
             if ($headOpenEnd === false) {
                 return $buffer;
             }
             $afterOpenChar = substr($buffer, $headStart + 5, 1);
-            if ($afterOpenChar !== '>' && $afterOpenChar !== ' ' && $afterOpenChar !== "\t" && $afterOpenChar !== "\n" && $afterOpenChar !== "\r") {
+            if (
+                $afterOpenChar !== '>'
+                && $afterOpenChar !== ' '
+                && $afterOpenChar !== "\t"
+                && $afterOpenChar !== "\n"
+                && $afterOpenChar !== "\r"
+            ) {
                 return $buffer;
             }
 
@@ -90,12 +96,29 @@ final class HeadRewriter
             // Determine which tag families SEOKit actually emitted so disabled modules
             // never wipe out the theme's own tags (e.g., OG/Twitter when Social Cards are OFF).
             $activeSeokitBlock = self::extractSeokitBlock($placeholders, $fallbackHeadBlock);
-            $hasCanonical = $activeSeokitBlock !== '' && preg_match('/\brel\s*=\s*(?:"canonical"|\'canonical\'|canonical(?=[\s\/>]))/i', $activeSeokitBlock) === 1;
-            $hasDescription = $activeSeokitBlock !== '' && preg_match('/\bname\s*=\s*(?:"description"|\'description\'|description(?=[\s\/>]))/i', $activeSeokitBlock) === 1;
-            $hasKeywords = $activeSeokitBlock !== '' && preg_match('/\bname\s*=\s*(?:"keywords"|\'keywords\'|keywords(?=[\s\/>]))/i', $activeSeokitBlock) === 1;
-            $hasRobots = $activeSeokitBlock !== '' && preg_match('/\bname\s*=\s*(?:"robots"|\'robots\'|robots(?=[\s\/>]))/i', $activeSeokitBlock) === 1;
-            $hasOg = $activeSeokitBlock !== '' && preg_match('/\b(?:property|name)\s*=\s*(?:"og:|\'og:|og:)/i', $activeSeokitBlock) === 1;
-            $hasTwitter = $activeSeokitBlock !== '' && preg_match('/\bname\s*=\s*(?:"twitter:|\'twitter:|twitter:)/i', $activeSeokitBlock) === 1;
+            $hasCanonical =
+                $activeSeokitBlock !== ''
+                && preg_match('/\brel\s*=\s*(?:"canonical"|\'canonical\'|canonical(?=[\s\/>]))/i', $activeSeokitBlock)
+                    === 1;
+            $hasDescription =
+                $activeSeokitBlock !== ''
+                && preg_match(
+                    '/\bname\s*=\s*(?:"description"|\'description\'|description(?=[\s\/>]))/i',
+                    $activeSeokitBlock
+                ) === 1;
+            $hasKeywords =
+                $activeSeokitBlock !== ''
+                && preg_match('/\bname\s*=\s*(?:"keywords"|\'keywords\'|keywords(?=[\s\/>]))/i', $activeSeokitBlock)
+                    === 1;
+            $hasRobots =
+                $activeSeokitBlock !== ''
+                && preg_match('/\bname\s*=\s*(?:"robots"|\'robots\'|robots(?=[\s\/>]))/i', $activeSeokitBlock) === 1;
+            $hasOg =
+                $activeSeokitBlock !== ''
+                && preg_match('/\b(?:property|name)\s*=\s*(?:"og:|\'og:|og:)/i', $activeSeokitBlock) === 1;
+            $hasTwitter =
+                $activeSeokitBlock !== ''
+                && preg_match('/\bname\s*=\s*(?:"twitter:|\'twitter:|twitter:)/i', $activeSeokitBlock) === 1;
 
             // Strip duplicate SEO tags outside protected blocks ONLY for families SEOKit emitted.
             $stripPatterns = [];

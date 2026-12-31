@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ruleset name="Typecho SEOKit QA">
-    <description>PSR-12 and PHP 7.4-8.6 compatibility checks for Typecho SEOKit plugin.</description>
+<ruleset name="Typecho SEOKit PHPCompatibility">
+    <description>PHP 7.4-8.6 compatibility checks for Typecho SEOKit plugin (formatting/lint handled by Mago).</description>
 
     <file>Plugin.php</file>
-    <file>PublicAction.php</file>
     <file>AdminAction.php</file>
-    <file>Service</file>
+    <file>PublicAction.php</file>
     <file>panel.php</file>
+    <file>Service</file>
 
     <arg name="extensions" value="php"/>
     <arg name="colors"/>
@@ -14,12 +14,5 @@
 
     <config name="testVersion" value="7.4-8.6"/>
 
-    <rule ref="PSR12">
-        <!-- Typecho requires `if (!defined('__TYPECHO_ROOT_DIR__')) { exit; }` guard at top of every plugin file. -->
-        <exclude name="PSR1.Files.SideEffects.FoundWithSymbols"/>
-        <!-- Allow readable Chinese UI labels and inline HTML snippets in templates/forms. -->
-        <exclude name="Generic.Files.LineLength.TooLong"/>
-        <exclude-pattern>panel.php</exclude-pattern>
-    </rule>
     <rule ref="PHPCompatibility"/>
 </ruleset>

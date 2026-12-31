@@ -45,7 +45,8 @@ final class UrlIndexService
         try {
             if ($row === null) {
                 $fetched = $db->fetchRow(
-                    $db->select('cid', 'slug', 'created', 'type', 'status', 'password')
+                    $db
+                        ->select('cid', 'slug', 'created', 'type', 'status', 'password')
                         ->from('table.contents')
                         ->where('cid = ?', $cid)
                         ->limit(1)
@@ -88,7 +89,8 @@ final class UrlIndexService
             $hash = self::pathHash($localPath);
 
             $existing = $db->fetchRow(
-                $db->select('id')
+                $db
+                    ->select('id')
                     ->from('table.' . DatabaseMigrator::TABLE_URL_INDEX)
                     ->where('object_type = ? AND object_id = ?', $type, $cid)
                     ->limit(1)
@@ -102,7 +104,8 @@ final class UrlIndexService
 
             if (is_array($existing) && $existing !== []) {
                 $db->query(
-                    $db->update('table.' . DatabaseMigrator::TABLE_URL_INDEX)
+                    $db
+                        ->update('table.' . DatabaseMigrator::TABLE_URL_INDEX)
                         ->rows($payload)
                         ->where('object_type = ? AND object_id = ?', $type, $cid),
                     Db::WRITE
@@ -119,7 +122,8 @@ final class UrlIndexService
                 } catch (Throwable $e) {
                     // Retry as update if a concurrent save inserted the unique (object_type, object_id) row first.
                     $db->query(
-                        $db->update('table.' . DatabaseMigrator::TABLE_URL_INDEX)
+                        $db
+                            ->update('table.' . DatabaseMigrator::TABLE_URL_INDEX)
                             ->rows($payload)
                             ->where('object_type = ? AND object_id = ?', $type, $cid),
                         Db::WRITE
@@ -138,7 +142,8 @@ final class UrlIndexService
         }
         try {
             $db->query(
-                $db->delete('table.' . DatabaseMigrator::TABLE_URL_INDEX)
+                $db
+                    ->delete('table.' . DatabaseMigrator::TABLE_URL_INDEX)
                     ->where('object_id = ?', $cid)
                     ->where('object_type IN ?', ['post', 'page']),
                 Db::WRITE
@@ -153,13 +158,19 @@ final class UrlIndexService
      *
      * @return array{processed: int, lastCid: int, done: bool}
      */
-    public static function rebuildChunk(Db $db, Options $options, int $afterCid = 0, int $limit = 200, ?int $now = null): array
-    {
+    public static function rebuildChunk(
+        Db $db,
+        Options $options,
+        int $afterCid = 0,
+        int $limit = 200,
+        ?int $now = null
+    ): array {
         $now = $now ?? time();
         $limit = max(1, min(1000, $limit));
 
         $rows = $db->fetchAll(
-            $db->select('cid', 'slug', 'created', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'slug', 'created', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('cid > ?', max(0, $afterCid))
@@ -181,7 +192,8 @@ final class UrlIndexService
         $catsByCid = [];
         if ($cids !== []) {
             $relRows = $db->fetchAll(
-                $db->select('r.cid', 'r.mid')
+                $db
+                    ->select('r.cid', 'r.mid')
                     ->from('table.relationships AS r')
                     ->join('table.metas AS m', 'm.mid = r.mid')
                     ->where('m.type = ?', 'category')
@@ -219,8 +231,12 @@ final class UrlIndexService
      * @param array<int, string> $localPaths
      * @return array<string, int> normalizedPath => cid
      */
-    public static function resolvePublicPathsToCids(Db $db, Options $options, array $localPaths, ?int $now = null): array
-    {
+    public static function resolvePublicPathsToCids(
+        Db $db,
+        Options $options,
+        array $localPaths,
+        ?int $now = null
+    ): array {
         $now = $now ?? time();
         $hashToPath = [];
         foreach ($localPaths as $rawPath) {
@@ -242,7 +258,16 @@ final class UrlIndexService
         foreach (array_chunk($hashes, 100) as $chunk) {
             try {
                 $rows = $db->fetchAll(
-                    $db->select('u.path_hash', 'u.local_path', 'c.cid', 'c.type', 'c.status', 'c.created', 'c.password')
+                    $db
+                        ->select(
+                            'u.path_hash',
+                            'u.local_path',
+                            'c.cid',
+                            'c.type',
+                            'c.status',
+                            'c.created',
+                            'c.password'
+                        )
                         ->from('table.' . DatabaseMigrator::TABLE_URL_INDEX . ' AS u')
                         ->join('table.contents AS c', 'c.cid = u.object_id AND c.type = u.object_type', Db::INNER_JOIN)
                         ->where('u.path_hash IN ?', $chunk)
@@ -274,13 +299,17 @@ final class UrlIndexService
     {
         try {
             $idxRow = $db->fetchRow(
-                $db->select('id')->from('table.' . DatabaseMigrator::TABLE_URL_INDEX)->limit(1)
+                $db
+                    ->select('id')
+                    ->from('table.' . DatabaseMigrator::TABLE_URL_INDEX)
+                    ->limit(1)
             );
             if (is_array($idxRow) && $idxRow !== []) {
                 return;
             }
             $contentRow = $db->fetchRow(
-                $db->select('cid')
+                $db
+                    ->select('cid')
                     ->from('table.contents')
                     ->where('type IN ?', ['post', 'page'])
                     ->where('status = ?', 'publish')
@@ -301,7 +330,8 @@ final class UrlIndexService
     private static function fetchCategoryMids(Db $db, int $cid): array
     {
         $rows = $db->fetchAll(
-            $db->select('r.mid')
+            $db
+                ->select('r.mid')
                 ->from('table.relationships AS r')
                 ->join('table.metas AS m', 'm.mid = r.mid')
                 ->where('r.cid = ? AND m.type = ?', $cid, 'category')

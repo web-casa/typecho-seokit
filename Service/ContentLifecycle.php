@@ -41,7 +41,8 @@ final class ContentLifecycle
                 $db = Db::get();
                 $options = Options::alloc();
                 $row = $db->fetchRow(
-                    $db->select('cid', 'slug', 'created', 'type', 'status', 'password')
+                    $db
+                        ->select('cid', 'slug', 'created', 'type', 'status', 'password')
                         ->from('table.contents')
                         ->where('cid = ?', $cid)
                         ->limit(1)
@@ -50,7 +51,7 @@ final class ContentLifecycle
                     $resolver = new TrustedUrlResolver($db, $options);
                     $mids = self::fetchCategoryMids($db, $cid);
                     $url = $resolver->contentUrl($row, $mids) ?? '';
-                    $oldPath = $url !== '' ? ($resolver->toLocalPath($url) ?? '') : '';
+                    $oldPath = $url !== '' ? $resolver->toLocalPath($url) ?? '' : '';
                     $wasPublic = EligibilityPolicy::isStrictlyPublicContent($row, time());
 
                     self::$writeSnapshots[$cid] = [
@@ -89,7 +90,8 @@ final class ContentLifecycle
             $db = Db::get();
             DatabaseMigrator::ensureSchemaCurrent($db);
             $row = $db->fetchRow(
-                $db->select('cid', 'title', 'slug', 'text', 'type', 'parent')
+                $db
+                    ->select('cid', 'title', 'slug', 'text', 'type', 'parent')
                     ->from('table.contents')
                     ->where('cid = ?', $cid)
                     ->limit(1)
@@ -111,10 +113,22 @@ final class ContentLifecycle
             }
 
             // Compute live score against the draft content itself when available.
-            $draftRow = $targetDraftCid === $cid ? $row : $db->fetchRow(
-                $db->select('title', 'slug', 'text')->from('table.contents')->where('cid = ?', $targetDraftCid)->limit(1)
+            $draftRow = $targetDraftCid === $cid
+                ? $row
+                : $db->fetchRow(
+                    $db
+                        ->select('title', 'slug', 'text')
+                        ->from('table.contents')
+                        ->where('cid = ?', $targetDraftCid)
+                        ->limit(1)
+                );
+            $payload = self::enrichWithScores(
+                $db,
+                Options::alloc(),
+                $seokitPayload,
+                is_array($draftRow) ? $draftRow : $row,
+                $cid
             );
-            $payload = self::enrichWithScores($db, Options::alloc(), $seokitPayload, is_array($draftRow) ? $draftRow : $row, $cid);
             MetaRepository::upsert($db, 'draft', $targetDraftCid, $payload);
         } catch (Throwable $e) {
             DiagnosticLogger::record('draft_save', $e->getMessage(), $cid ?? 0);
@@ -141,7 +155,8 @@ final class ContentLifecycle
             $config = ConfigManager::load($options);
 
             $row = $db->fetchRow(
-                $db->select('cid', 'title', 'slug', 'created', 'text', 'type', 'status', 'password')
+                $db
+                    ->select('cid', 'title', 'slug', 'created', 'text', 'type', 'status', 'password')
                     ->from('table.contents')
                     ->where('cid = ?', $cid)
                     ->limit(1)
@@ -154,7 +169,7 @@ final class ContentLifecycle
             unset(self::$writeSnapshots[$cid]);
 
             $realType = (string) ($row['type'] ?? 'post');
-            $isDraftRow = ($realType === 'post_draft' || $realType === 'page_draft');
+            $isDraftRow = $realType === 'post_draft' || $realType === 'page_draft';
             $objectType = $isDraftRow ? 'draft' : ($realType === 'page' ? 'page' : 'post');
             $now = time();
             $isPublic = !$isDraftRow && EligibilityPolicy::isStrictlyPublicContent($row, $now);
@@ -192,12 +207,20 @@ final class ContentLifecycle
             if (!$isDraftRow) {
                 $catMids = self::fetchCategoryMids($db, $cid);
                 UrlIndexService::syncOne($db, $options, $cid, $row, $catMids, $now);
-                LinkGraphService::rebuildForSource($db, $options, $cid, $objectType, (string) ($row['text'] ?? ''), $isPublic);
+                LinkGraphService::rebuildForSource(
+                    $db,
+                    $options,
+                    $cid,
+                    $objectType,
+                    (string) ($row['text'] ?? ''),
+                    $isPublic
+                );
                 PublicCache::bumpVersion();
+                EcosystemBridge::purgeSpeedKitContents([$cid], $options);
 
                 $resolver = new TrustedUrlResolver($db, $options);
                 $newUrl = $resolver->contentUrl($row, $catMids) ?? '';
-                $newPath = $newUrl !== '' ? ($resolver->toLocalPath($newUrl) ?? '') : '';
+                $newPath = $newUrl !== '' ? $resolver->toLocalPath($newUrl) ?? '' : '';
 
                 if (
                     (int) $config['enableAutoRedirectOnSlugChange'] === 1
@@ -211,8 +234,11 @@ final class ContentLifecycle
                     // Ensure the live new path can never remain hijacked by any prior exact redirect rule.
                     $newHash = RedirectManager::pathHash('exact', $newPath);
                     $db->query(
-                        $db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS)
-                            ->where('match_type = ? AND path_hash = ?', 'exact', $newHash),
+                        $db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where(
+                            'match_type = ? AND path_hash = ?',
+                            'exact',
+                            $newHash
+                        ),
                         Db::WRITE
                     );
                     $ruleRes = RedirectManager::saveRule(
@@ -260,7 +286,8 @@ final class ContentLifecycle
             DatabaseMigrator::ensureSchemaCurrent($db);
             $options = Options::alloc();
             $row = $db->fetchRow(
-                $db->select('cid', 'slug', 'created', 'type', 'status', 'password', 'text')
+                $db
+                    ->select('cid', 'slug', 'created', 'type', 'status', 'password', 'text')
                     ->from('table.contents')
                     ->where('cid = ?', $intCid)
                     ->limit(1)
@@ -278,6 +305,7 @@ final class ContentLifecycle
             UrlIndexService::syncOne($db, $options, $intCid, $row, null, $now);
             LinkGraphService::rebuildForSource($db, $options, $intCid, $type, (string) ($row['text'] ?? ''), $isPublic);
             PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitContents([$intCid], $options);
             self::notifySitemapExpertIfActive($intCid);
         } catch (Throwable $e) {
             DiagnosticLogger::record('mark_sync', $e->getMessage(), $intCid);
@@ -330,6 +358,7 @@ final class ContentLifecycle
             MetaRepository::delete($db, 'draft', $intCid);
             UrlIndexService::removeOne($db, $intCid);
             PublicCache::bumpVersion();
+            EcosystemBridge::purgeSpeedKitContents([$intCid]);
             foreach ($snapshot['oldDraftCids'] as $draftCid) {
                 MetaRepository::delete($db, 'draft', $draftCid);
             }
@@ -353,8 +382,15 @@ final class ContentLifecycle
             return null;
         }
         unset($raw['_present']);
+        /** @var array<string, mixed> $out */
+        $out = [];
+        foreach ($raw as $k => $v) {
+            if (is_string($k)) {
+                $out[$k] = $v;
+            }
+        }
 
-        return $raw;
+        return $out;
     }
 
     /**
@@ -362,8 +398,13 @@ final class ContentLifecycle
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private static function enrichWithScores(Db $db, Options $options, array $payload, array $row, int $excludeCid): array
-    {
+    private static function enrichWithScores(
+        Db $db,
+        Options $options,
+        array $payload,
+        array $row,
+        int $excludeCid
+    ): array {
         $resolver = new TrustedUrlResolver($db, $options);
         $focusKw = isset($payload['focus_kw']) ? (string) $payload['focus_kw'] : '';
         $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $excludeCid)) : 0;
@@ -390,13 +431,10 @@ final class ContentLifecycle
     {
         $observerClass = 'TypechoPlugin\\SitemapExpert\\Service\\LifecycleObserver';
         if (SynergyDetector::isSitemapExpertActive() && class_exists($observerClass)) {
-            $callable = [$observerClass, 'reconcile'];
-            if (is_callable($callable)) {
-                try {
-                    $callable($cid, false);
-                } catch (Throwable $e) {
-                    DiagnosticLogger::record('sitemapexpert_sync', $e->getMessage(), $cid);
-                }
+            try {
+                $observerClass::reconcile($cid, false);
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('sitemapexpert_sync', $e->getMessage(), $cid);
             }
         }
     }
@@ -408,7 +446,7 @@ final class ContentLifecycle
     private static function maybePushUrl(array $config, TrustedUrlResolver $resolver, string $url, array $row): void
     {
         $seActive = SynergyDetector::isSitemapExpertActive();
-        $metaType = ((string) ($row['type'] ?? 'post')) === 'page' ? 'page' : 'post';
+        $metaType = (string) ($row['type'] ?? 'post') === 'page' ? 'page' : 'post';
         $cid = (int) ($row['cid'] ?? 0);
         $meta = MetaRepository::find(Db::get(), $metaType, $cid) ?? MetaRepository::emptyMeta($metaType, $cid);
         $fields = MetaRepository::loadContentFields(Db::get(), $cid);
@@ -423,13 +461,16 @@ final class ContentLifecycle
 
         $tasks = [];
 
-        if ((int) $config['enableIndexNow'] === 1 && !($seActive && ($synergy['capabilities']['indexnow']['conflict'] ?? false) === true)) {
+        if (
+            (int) $config['enableIndexNow'] === 1
+            && !($seActive && ($synergy['capabilities']['indexnow']['conflict'] ?? false) === true)
+        ) {
             $key = (string) ($config['indexNowKey'] ?? '');
             if ($key !== '' && $host !== '') {
                 $payload = json_encode([
                     'host' => $host,
                     'key' => $key,
-                    'keyLocation' => ($resolver->endpointUrl($key . '.txt') ?? ''),
+                    'keyLocation' => $resolver->endpointUrl($key . '.txt') ?? '',
                     'urlList' => [$url]
                 ]);
                 if (is_string($payload)) {
@@ -442,11 +483,18 @@ final class ContentLifecycle
             }
         }
 
-        if ((int) $config['enableBaiduPush'] === 1 && !($seActive && ($synergy['capabilities']['baidu']['conflict'] ?? false) === true)) {
+        if (
+            (int) $config['enableBaiduPush'] === 1
+            && !($seActive && ($synergy['capabilities']['baidu']['conflict'] ?? false) === true)
+        ) {
             $token = (string) ($config['baiduPushToken'] ?? '');
             if ($token !== '' && $siteUrl !== '') {
                 $tasks[] = [
-                    'url' => 'https://data.zz.baidu.com/urls?site=' . rawurlencode($siteUrl) . '&token=' . rawurlencode($token),
+                    'url' =>
+                        'https://data.zz.baidu.com/urls?site='
+                            . rawurlencode($siteUrl)
+                            . '&token='
+                            . rawurlencode($token),
                     'body' => $url . "\n",
                     'headers' => ['Content-Type: text/plain']
                 ];
@@ -480,7 +528,8 @@ final class ContentLifecycle
     {
         try {
             $rows = $db->fetchAll(
-                $db->select('r.mid')
+                $db
+                    ->select('r.mid')
                     ->from('table.relationships AS r')
                     ->join('table.metas AS m', 'm.mid = r.mid')
                     ->where('r.cid = ? AND m.type = ?', $cid, 'category')
@@ -503,7 +552,7 @@ final class ContentLifecycle
         if (isset($widget->cid) && is_numeric($widget->cid) && (int) $widget->cid > 0) {
             return (int) $widget->cid;
         }
-        $req = method_exists($widget, '___request') ? $widget->___request() : ($widget->request ?? null);
+        $req = method_exists($widget, '___request') ? $widget->___request() : $widget->request ?? null;
         if (is_object($req) && method_exists($req, 'get')) {
             $raw = $req->get('cid');
             if (is_numeric($raw) && (int) $raw > 0) {

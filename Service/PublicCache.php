@@ -12,15 +12,16 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 }
 
 /**
- * Lightweight server-side output cache with revision-counter invalidation,
- * flock anti-stampede locking, and weak/strong ETag 304 helpers.
- * Stored outside webroot (mode 0600) so private/password/noindex changes invalidate immediately.
+ * Lightweight server-side output cache with optional CacheKit object-cache acceleration,
+ * revision-counter invalidation, flock anti-stampede locking, and weak/strong ETag 304 helpers.
+ * Local file fallback lives in protected usr/cache/seokit (or private temp dir during core tests).
  */
 final class PublicCache
 {
     public static function bumpVersion(): void
     {
         try {
+            EcosystemBridge::cacheFlushPublic();
             $dir = self::cacheDir();
             self::ensureDir($dir);
             $verFile = $dir . '/version.txt';
@@ -31,27 +32,35 @@ final class PublicCache
         }
     }
 
-    public static function clearAll(): int
+    public static function clearAll(bool $removeDir = false): int
     {
         $removed = 0;
         try {
+            EcosystemBridge::cacheFlushPublic();
             $dir = self::cacheDir();
-            if (!is_dir($dir)) {
+            if (!is_dir($dir) || is_link($dir)) {
                 return 0;
             }
             $files = @scandir($dir);
             if (is_array($files)) {
                 foreach ($files as $file) {
-                    if ($file === '.' || $file === '..' || $file === 'version.txt') {
+                    if ($file === '.' || $file === '..') {
+                        continue;
+                    }
+                    if (!$removeDir && ($file === 'version.txt' || $file === '.htaccess' || $file === 'index.php')) {
                         continue;
                     }
                     $full = $dir . '/' . $file;
-                    if (is_file($full) && @unlink($full)) {
+                    if (is_file($full) && !is_link($full) && @unlink($full)) {
                         $removed++;
                     }
                 }
             }
-            self::bumpVersion();
+            if ($removeDir) {
+                @rmdir($dir);
+            } else {
+                self::bumpVersion();
+            }
         } catch (Throwable $e) {
             DiagnosticLogger::record('cache_clear', $e->getMessage());
         }
@@ -60,18 +69,25 @@ final class PublicCache
     }
 
     /**
-     * @return array{version: int, files: int}
+     * @return array{version: int, files: int, backend: string}
      */
     public static function getStatus(): array
     {
         $count = 0;
         try {
             $dir = self::cacheDir();
-            if (is_dir($dir)) {
+            if (is_dir($dir) && !is_link($dir)) {
                 $files = @scandir($dir);
                 if (is_array($files)) {
                     foreach ($files as $file) {
-                        if ($file === '.' || $file === '..' || $file === 'version.txt' || substr($file, -5) === '.lock') {
+                        if (
+                            $file === '.'
+                            || $file === '..'
+                            || $file === 'version.txt'
+                            || $file === '.htaccess'
+                            || $file === 'index.php'
+                            || substr($file, -5) === '.lock'
+                        ) {
                             continue;
                         }
                         if (is_file($dir . '/' . $file)) {
@@ -84,9 +100,13 @@ final class PublicCache
             $count = 0;
         }
 
+        $ck = EcosystemBridge::cacheKitStatus();
+        $backend = $ck['available'] ? 'cachekit:' . $ck['driver'] : 'file';
+
         return [
             'version' => self::readVersion(),
-            'files' => $count
+            'files' => $count,
+            'backend' => $backend
         ];
     }
 
@@ -105,7 +125,8 @@ final class PublicCache
         $contentSig = '0:0:0';
         try {
             $row = $db->fetchRow(
-                $db->select(['COUNT(*)' => 'cnt', 'MAX(modified)' => 'max_mod', 'MAX(created)' => 'max_cre'])
+                $db
+                    ->select(['COUNT(*)' => 'cnt', 'MAX(modified)' => 'max_mod', 'MAX(created)' => 'max_cre'])
                     ->from('table.contents')
                     ->where('type IN ?', ['post', 'page'])
                     ->where('status = ?', 'publish')
@@ -113,9 +134,12 @@ final class PublicCache
                     ->where("(password IS NULL OR password = '')")
             );
             if (is_array($row)) {
-                $contentSig = (string) ((int) ($row['cnt'] ?? 0))
-                    . ':' . (string) ((int) ($row['max_mod'] ?? 0))
-                    . ':' . (string) ((int) ($row['max_cre'] ?? 0));
+                $contentSig =
+                    (string) (int) ($row['cnt'] ?? 0)
+                    . ':'
+                    . (string) (int) ($row['max_mod'] ?? 0)
+                    . ':'
+                    . (string) (int) ($row['max_cre'] ?? 0);
             }
         } catch (Throwable $e) {
             $contentSig = 'err';
@@ -123,12 +147,10 @@ final class PublicCache
 
         $metaSig = '0';
         try {
-            $mRow = $db->fetchRow(
-                $db->select(['COUNT(*)' => 'cnt', 'MAX(updated_at)' => 'max_upd'])
-                    ->from('table.' . DatabaseMigrator::TABLE_META)
-            );
+            $mRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'MAX(updated_at)' => 'max_upd'])->from('table.'
+            . DatabaseMigrator::TABLE_META));
             if (is_array($mRow)) {
-                $metaSig = (string) ((int) ($mRow['cnt'] ?? 0)) . ':' . (string) ((int) ($mRow['max_upd'] ?? 0));
+                $metaSig = (string) (int) ($mRow['cnt'] ?? 0) . ':' . (string) (int) ($mRow['max_upd'] ?? 0);
             }
         } catch (Throwable $e) {
             $metaSig = 'err';
@@ -148,14 +170,33 @@ final class PublicCache
     /**
      * @param callable(): string $generator
      */
-    public static function remember(string $namespace, string $fingerprint, int $ttlSeconds, callable $generator): string
-    {
+    public static function remember(
+        string $namespace,
+        string $fingerprint,
+        int $ttlSeconds,
+        callable $generator
+    ): string {
         if ($ttlSeconds <= 0) {
             return $generator();
         }
 
-        $dir = self::cacheDir();
         $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
+        $ckKey = $safeNs . ':' . $fingerprint;
+        if (EcosystemBridge::isCacheKitAvailable()) {
+            $ckHit = false;
+            $ckVal = EcosystemBridge::cacheGet($ckKey, $ckHit);
+            if ($ckHit === true && $ckVal !== null) {
+                return $ckVal;
+            }
+            $body = $generator();
+            if ($body !== '') {
+                EcosystemBridge::cacheSet($ckKey, $body, $ttlSeconds);
+            }
+
+            return $body;
+        }
+
+        $dir = self::cacheDir();
         $key = hash('sha256', $safeNs . '|' . $fingerprint);
         $cacheFile = $dir . '/' . $safeNs . '-' . substr($key, 0, 24) . '.cache';
         $lockFile = $cacheFile . '.lock';
@@ -280,6 +321,18 @@ final class PublicCache
         if (!is_dir($dir)) {
             @mkdir($dir, 0700, true);
         }
+        if (is_dir($dir) && strpos($dir, '/usr/cache/seokit') !== false) {
+            $ht = $dir . '/.htaccess';
+            if (!is_file($ht) && !is_link($ht)) {
+                @file_put_contents($ht, "Require all denied\nDeny from all\n", LOCK_EX);
+                @chmod($ht, 0644);
+            }
+            $idx = $dir . '/index.php';
+            if (!is_file($idx) && !is_link($idx)) {
+                @file_put_contents($idx, "<?php http_response_code(403); exit;\n", LOCK_EX);
+                @chmod($idx, 0644);
+            }
+        }
     }
 
     private static function writeFileAtomic(string $path, string $content): bool
@@ -321,7 +374,13 @@ final class PublicCache
                 return;
             }
             foreach ($files as $file) {
-                if ($file === '.' || $file === '..' || $file === 'version.txt') {
+                if (
+                    $file === '.'
+                    || $file === '..'
+                    || $file === 'version.txt'
+                    || $file === '.htaccess'
+                    || $file === 'index.php'
+                ) {
                     continue;
                 }
                 $full = $dir . '/' . $file;
@@ -339,7 +398,17 @@ final class PublicCache
 
     private static function cacheDir(): string
     {
-        $root = defined('__TYPECHO_ROOT_DIR__') ? (string) constant('__TYPECHO_ROOT_DIR__') : '';
+        $root = defined('__TYPECHO_ROOT_DIR__') ? rtrim((string) constant('__TYPECHO_ROOT_DIR__'), '/\\') : '';
+        if ($root !== '' && strpos($root, '.cache/typecho-cores') === false) {
+            $usrDir = $root . '/usr';
+            $primary = $usrDir . '/cache/seokit';
+            if (is_dir($primary) && !is_link($primary) && is_writable($primary)) {
+                return $primary;
+            }
+            if (is_dir($usrDir) && !is_link($usrDir) && is_writable($usrDir)) {
+                return $primary;
+            }
+        }
         $hash = hash('sha256', $root . '|seokit-cache-v1');
 
         return rtrim(sys_get_temp_dir(), '/\\') . '/seokit-cache-' . substr($hash, 0, 16);

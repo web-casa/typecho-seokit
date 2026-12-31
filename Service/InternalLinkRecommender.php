@@ -42,7 +42,8 @@ final class InternalLinkRecommender
         $currentTags = [];
         if ($currentCid > 0) {
             $curRels = $db->fetchAll(
-                $db->select('r.mid', 'm.type')
+                $db
+                    ->select('r.mid', 'm.type')
                     ->from('table.relationships AS r')
                     ->join('table.metas AS m', 'm.mid = r.mid')
                     ->where('r.cid = ?', $currentCid)
@@ -61,7 +62,8 @@ final class InternalLinkRecommender
 
         // Pull recent/cornerstone public candidate pool (bounded to 500 to stay fast on large blogs).
         $rows = $db->fetchAll(
-            $db->select('cid', 'title', 'slug', 'created', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'title', 'slug', 'created', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
@@ -104,7 +106,8 @@ final class InternalLinkRecommender
         $candTags = [];
         foreach (array_chunk($candCids, 500) as $chunk) {
             $relRows = $db->fetchAll(
-                $db->select('r.cid', 'r.mid', 'm.type')
+                $db
+                    ->select('r.cid', 'r.mid', 'm.type')
                     ->from('table.relationships AS r')
                     ->join('table.metas AS m', 'm.mid = r.mid')
                     ->where('r.cid IN ?', $chunk)
@@ -135,9 +138,12 @@ final class InternalLinkRecommender
                 continue;
             }
             $type = (string) $row['type'];
-            $meta = $type === 'page' ? ($pageMetas[$cid] ?? []) : ($postMetas[$cid] ?? []);
+            $meta = $type === 'page' ? $pageMetas[$cid] ?? [] : $postMetas[$cid] ?? [];
             $metaNoindex = (int) ($meta['robots_noindex'] ?? 0);
-            if ($metaNoindex === 1 || ($metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($candFields[$cid] ?? []))) {
+            if (
+                $metaNoindex === 1
+                || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($candFields[$cid] ?? [])
+            ) {
                 continue;
             }
             $catMids = $candCats[$cid] ?? [];
@@ -164,7 +170,15 @@ final class InternalLinkRecommender
                 $semanticScore += 38;
                 $reasons[] = '正文命中目标焦点词';
                 $suggestedAnchor = (string) ($meta['focus_kw'] ?? '');
-            } elseif ($candKw !== '' && $currentFocus !== '' && ($candKw === $currentFocus || strpos($candKw, $currentFocus) !== false || strpos($currentFocus, $candKw) !== false)) {
+            } elseif (
+                $candKw !== ''
+                && $currentFocus !== ''
+                && (
+                    $candKw === $currentFocus
+                    || strpos($candKw, $currentFocus) !== false
+                    || strpos($currentFocus, $candKw) !== false
+                )
+            ) {
                 $semanticScore += 24;
                 $reasons[] = '焦点词主题高度相关';
             }
@@ -275,7 +289,8 @@ final class InternalLinkRecommender
 
         try {
             $inRows = $db->fetchAll(
-                $db->select('l.source_cid AS cid', 'l.anchor_text', 'c.title', 'c.type')
+                $db
+                    ->select('l.source_cid AS cid', 'l.anchor_text', 'c.title', 'c.type')
                     ->from('table.' . DatabaseMigrator::TABLE_LINKS . ' AS l')
                     ->join('table.contents AS c', 'c.cid = l.source_cid', Db::INNER_JOIN)
                     ->where('l.target_cid = ?', $cid)
@@ -294,7 +309,8 @@ final class InternalLinkRecommender
             }
 
             $outRows = $db->fetchAll(
-                $db->select('l.target_cid AS cid', 'l.anchor_text', 'c.title', 'c.type')
+                $db
+                    ->select('l.target_cid AS cid', 'l.anchor_text', 'c.title', 'c.type')
                     ->from('table.' . DatabaseMigrator::TABLE_LINKS . ' AS l')
                     ->join('table.contents AS c', 'c.cid = l.target_cid', Db::INNER_JOIN)
                     ->where('l.source_cid = ?', $cid)
@@ -339,7 +355,7 @@ final class InternalLinkRecommender
         if (preg_match_all('/[\x{4E00}-\x{9FFF}]{2,}/u', $lower, $cjk) > 0) {
             foreach ($cjk[0] as $seg) {
                 $len = TextHelper::strlen($seg);
-                for ($i = 0; $i < $len - 1 && $i < 24; $i++) {
+                for ($i = 0; $i < ($len - 1) && $i < 24; $i++) {
                     $bi = TextHelper::substr($seg, $i, 2);
                     $tokens[$bi] = $bi;
                 }

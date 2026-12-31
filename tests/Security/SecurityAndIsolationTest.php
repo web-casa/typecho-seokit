@@ -37,7 +37,10 @@ final class SecurityAndIsolationTest extends TypechoSqliteTestCase
             $options = $this->reloadOptions();
             $resolver = new TrustedUrlResolver($this->db, $options);
             self::assertSame('https://example.com', $resolver->siteUrl());
-            self::assertSame('https://example.com/post.html', $resolver->rebaseToTrustedOrigin('https://evil.attacker.example/post.html'));
+            self::assertSame(
+                'https://example.com/post.html',
+                $resolver->rebaseToTrustedOrigin('https://evil.attacker.example/post.html')
+            );
         } finally {
             if ($prevHost === null) {
                 unset($_SERVER['HTTP_HOST']);
@@ -53,11 +56,41 @@ final class SecurityAndIsolationTest extends TypechoSqliteTestCase
         $options = $this->reloadOptions();
         $now = time();
 
-        $pubCid = $this->insertContent(['title' => '公开文章', 'status' => 'publish', 'created' => $now - 60, 'password' => null, 'text' => '<!--markdown-->公开正文']);
-        $pwdCid = $this->insertContent(['title' => '密码文章', 'status' => 'publish', 'created' => $now - 60, 'password' => 'secret123', 'text' => '<!--markdown-->机密']);
-        $privCid = $this->insertContent(['title' => '私密文章', 'status' => 'private', 'created' => $now - 60, 'password' => null, 'text' => '<!--markdown-->私密']);
-        $futureCid = $this->insertContent(['title' => '未来文章', 'status' => 'publish', 'created' => $now + 3600, 'password' => null, 'text' => '<!--markdown-->未发布']);
-        $noindexCid = $this->insertContent(['title' => '不索引文章', 'status' => 'publish', 'created' => $now - 60, 'password' => null, 'text' => '<!--markdown-->不索引']);
+        $pubCid = $this->insertContent([
+            'title' => '公开文章',
+            'status' => 'publish',
+            'created' => $now - 60,
+            'password' => null,
+            'text' => '<!--markdown-->公开正文'
+        ]);
+        $pwdCid = $this->insertContent([
+            'title' => '密码文章',
+            'status' => 'publish',
+            'created' => $now - 60,
+            'password' => 'secret123',
+            'text' => '<!--markdown-->机密'
+        ]);
+        $privCid = $this->insertContent([
+            'title' => '私密文章',
+            'status' => 'private',
+            'created' => $now - 60,
+            'password' => null,
+            'text' => '<!--markdown-->私密'
+        ]);
+        $futureCid = $this->insertContent([
+            'title' => '未来文章',
+            'status' => 'publish',
+            'created' => $now + 3600,
+            'password' => null,
+            'text' => '<!--markdown-->未发布'
+        ]);
+        $noindexCid = $this->insertContent([
+            'title' => '不索引文章',
+            'status' => 'publish',
+            'created' => $now - 60,
+            'password' => null,
+            'text' => '<!--markdown-->不索引'
+        ]);
         MetaRepository::upsert($this->db, 'post', $noindexCid, ['robots_noindex' => 1]);
 
         $md = LlmsTxtGenerator::renderSingleMarkdown($this->db, $options, $pubCid, $now);
@@ -74,33 +107,35 @@ final class SecurityAndIsolationTest extends TypechoSqliteTestCase
     public function testAdminActionAndPanelEnforceAuthAndMethod(): void
     {
         $code = <<<'PHP'
-<?php
-$root = getenv('TYPECHO_ROOT');
-define('__TYPECHO_ROOT_DIR__', $root);
-define('__TYPECHO_PLUGIN_DIR__', '/usr/plugins');
-define('__TYPECHO_THEME_DIR__', '/usr/themes');
-define('__TYPECHO_ADMIN_DIR__', '/admin/');
-require $root . '/var/Typecho/Common.php';
-require getcwd() . '/vendor/autoload.php';
-$_SERVER['REQUEST_METHOD'] = 'GET';
-$user = new class {
-    public function hasLogin(): bool { return false; }
-    public function pass(string $role, bool $return = false): bool { return false; }
-};
-$request = new class {
-    public function get(string $k, $d = null) { return $d; }
-};
-$options = new class {
-    public string $adminUrl = 'https://example.com/admin/';
-    public string $pluginUrl = 'https://example.com/usr/plugins';
-};
-require getcwd() . '/panel.php';
-PHP;
+            <?php
+            $root = getenv('TYPECHO_ROOT');
+            define('__TYPECHO_ROOT_DIR__', $root);
+            define('__TYPECHO_PLUGIN_DIR__', '/usr/plugins');
+            define('__TYPECHO_THEME_DIR__', '/usr/themes');
+            define('__TYPECHO_ADMIN_DIR__', '/admin/');
+            require $root . '/var/Typecho/Common.php';
+            require getcwd() . '/vendor/autoload.php';
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+            $user = new class {
+                public function hasLogin(): bool { return false; }
+                public function pass(string $role, bool $return = false): bool { return false; }
+            };
+            $request = new class {
+                public function get(string $k, $d = null) { return $d; }
+            };
+            $options = new class {
+                public string $adminUrl = 'https://example.com/admin/';
+                public string $pluginUrl = 'https://example.com/usr/plugins';
+            };
+            require getcwd() . '/panel.php';
+            PHP;
         $tmp = (string) tempnam(sys_get_temp_dir(), 'seokit-sec-');
         file_put_contents($tmp, $code);
         try {
             $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-            $proc = proc_open([PHP_BINARY, $tmp], $descriptors, $pipes, dirname(__DIR__, 2), ['TYPECHO_ROOT' => __TYPECHO_ROOT_DIR__]);
+            $proc = proc_open([PHP_BINARY, $tmp], $descriptors, $pipes, dirname(__DIR__, 2), [
+                'TYPECHO_ROOT' => __TYPECHO_ROOT_DIR__
+            ]);
             self::assertIsResource($proc);
             $stdout = (string) stream_get_contents($pipes[1]);
             fclose($pipes[1]);
@@ -129,14 +164,8 @@ PHP;
             'https://attacker.example/v1/chat/completions'
         ));
         // Clear-then-reset bypass MUST fail-closed (treat empty<->non-empty as origin change).
-        self::assertTrue(ConfigManager::hasEndpointOriginChanged(
-            'https://api.openai.com/v1/chat/completions',
-            ''
-        ));
-        self::assertTrue(ConfigManager::hasEndpointOriginChanged(
-            '',
-            'https://attacker.example/v1/chat/completions'
-        ));
+        self::assertTrue(ConfigManager::hasEndpointOriginChanged('https://api.openai.com/v1/chat/completions', ''));
+        self::assertTrue(ConfigManager::hasEndpointOriginChanged('', 'https://attacker.example/v1/chat/completions'));
         self::assertFalse(ConfigManager::hasEndpointOriginChanged('', ''));
         self::assertFalse(ConfigManager::hasEndpointOriginChanged(
             'https://api.openai.com/v1/chat/completions',
@@ -171,7 +200,10 @@ PHP;
         self::assertSame(1, $safe['enableSchema']);
 
         DiagnosticLogger::clear();
-        DiagnosticLogger::record('ai_draft', 'Failed with Bearer secret_token_123456 and sk-abcdefghijkl1234 password=mypass AIzaSyDummyKey1234567890123');
+        DiagnosticLogger::record(
+            'ai_draft',
+            'Failed with Bearer secret_token_123456 and sk-abcdefghijkl1234 password=mypass AIzaSyDummyKey1234567890123'
+        );
         $logs = DiagnosticLogger::all();
         self::assertCount(1, $logs);
         self::assertStringNotContainsString('secret_token_123456', $logs[0]['msg']);

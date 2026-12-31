@@ -11,9 +11,31 @@ permissions:
   contents: read
 
 jobs:
-  static-qa:
-    name: CS, PHPCompatibility & PHPStan
+  resolve-refs:
+    name: Resolve Typecho Core Commit SHAs
     runs-on: ubuntu-latest
+    outputs:
+      v121: ${{ steps.resolve.outputs.v121 }}
+      v130: ${{ steps.resolve.outputs.v130 }}
+      master: ${{ steps.resolve.outputs.master }}
+    steps:
+      - name: Resolve commit SHAs once for deterministic matrix
+        id: resolve
+        shell: bash
+        run: |
+          resolve_sha() {
+            curl -fsSL "https://api.github.com/repos/typecho/typecho/commits/$1" | python3 -c 'import sys,json; print(json.load(sys.stdin)["sha"])'
+          }
+          {
+            echo "v121=$(resolve_sha v1.2.1)"
+            echo "v130=$(resolve_sha v1.3.0)"
+            echo "master=$(resolve_sha master)"
+          } >> "$GITHUB_OUTPUT"
+
+  static-qa:
+    name: CS, Mago, PHPCompatibility, PHPStan & PHPantom
+    runs-on: ubuntu-latest
+    needs: [resolve-refs]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -30,15 +52,38 @@ jobs:
         run: composer install --no-interaction --prefer-dist
 
       - name: Prepare Typecho cores
+        env:
+          TYPECHO_SHA_V121: ${{ needs.resolve-refs.outputs.v121 }}
+          TYPECHO_SHA_V130: ${{ needs.resolve-refs.outputs.v130 }}
+          TYPECHO_SHA_MASTER: ${{ needs.resolve-refs.outputs.master }}
         run: bash scripts/prepare-typecho-cores.sh v1.2.1 v1.3.0 master
 
       - name: Run PHP syntax lint
-        run: find Plugin.php PublicAction.php AdminAction.php panel.php Service -type f -name '*.php' -print0 | xargs -0 -n1 -P4 php -l -n | (! grep -v "No syntax errors detected")
+        run: |
+          find Plugin.php PublicAction.php AdminAction.php panel.php Service -type f -name '*.php' -print0 \
+            | xargs -0 -n1 -P4 php -l -n | (! grep -v "No syntax errors detected")
 
-      - name: Run PHP-CS-Fixer check
-        run: vendor/bin/php-cs-fixer fix --dry-run --diff
+      - name: Install standalone Mago & PHPantom binaries
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          curl -fsSL "https://github.com/carthage-software/mago/releases/download/1.74.1/mago-1.74.1-${ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C "$TMP"
+          install -m 0755 "$(find "$TMP" -type f -name mago | head -n1)" "$HOME/.local/bin/mago"
+          mkdir -p "$TMP/ph"
+          curl -fsSL "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-${ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C "$TMP/ph"
+          install -m 0755 "$(find "$TMP/ph" -type f -name phpantom_lsp | head -n1)" "$HOME/.local/bin/phpantom_lsp"
 
-      - name: Run PHPCS (PSR-12 + PHPCompatibility 7.4-8.6)
+      - name: Run Mago Format Check, Lint & Analyze
+        run: |
+          mago format --check
+          mago lint --reporting-format short
+          mago analyze --reporting-format short --minimum-fail-level error
+
+      - name: Run PHPCS (PHPCompatibility 7.4-8.6)
         run: vendor/bin/phpcs
 
       - name: Run PHPStan Level 8 (v1.3.0 & master)
@@ -46,9 +91,13 @@ jobs:
           TYPECHO_CORE_REF=v1.3.0 vendor/bin/phpstan analyse --no-progress
           TYPECHO_CORE_REF=master vendor/bin/phpstan analyse --no-progress
 
+      - name: Run PHPantom analyze
+        run: phpantom_lsp analyze --severity warning --no-colour
+
   test-matrix:
     name: PHP ${{ matrix.php }} x Typecho ${{ matrix.core }}
     runs-on: ubuntu-latest
+    needs: [resolve-refs]
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +119,10 @@ jobs:
         run: composer install --no-interaction --prefer-dist
 
       - name: Prepare Typecho core ${{ matrix.core }}
+        env:
+          TYPECHO_SHA_V121: ${{ needs.resolve-refs.outputs.v121 }}
+          TYPECHO_SHA_V130: ${{ needs.resolve-refs.outputs.v130 }}
+          TYPECHO_SHA_MASTER: ${{ needs.resolve-refs.outputs.master }}
         run: bash scripts/prepare-typecho-cores.sh "${{ matrix.core }}"
 
       - name: Run PHPUnit 9.6 suite

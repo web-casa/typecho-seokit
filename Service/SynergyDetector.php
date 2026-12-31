@@ -13,23 +13,24 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 }
 
 /**
- * Inspects environment health, active theme header compatibility, and SitemapExpert synergy
- * per capability (never blindly assuming an active plugin enabled robots/push).
+ * Inspects environment health, active theme header compatibility, and ecosystem synergy
+ * (CacheKit, SpeedKit, SecurityKit, SitemapExpert) per capability.
  */
 final class SynergyDetector
 {
     public const SITEMAP_EXPERT = 'SitemapExpert';
+    public const CACHE_KIT = 'CacheKit';
+    public const SPEED_KIT = 'SpeedKit';
+    public const SECURITY_KIT = 'SecurityKit';
+
+    public static function isPluginActive(string $pluginName, ?Options $options = null): bool
+    {
+        return EcosystemBridge::isPluginActive($pluginName, $options);
+    }
 
     public static function isSitemapExpertActive(?Options $options = null): bool
     {
-        $options = $options ?? Options::alloc();
-        $plugins = $options->plugins;
-        if (!is_array($plugins)) {
-            return false;
-        }
-        $activated = $plugins['activated'] ?? null;
-
-        return is_array($activated) && isset($activated[self::SITEMAP_EXPERT]);
+        return self::isPluginActive(self::SITEMAP_EXPERT, $options);
     }
 
     /**
@@ -40,6 +41,9 @@ final class SynergyDetector
     {
         $options = $options ?? Options::alloc();
         $seActive = self::isSitemapExpertActive($options);
+        $skActive = EcosystemBridge::isPluginActive(self::SPEED_KIT, $options);
+        $secActive = EcosystemBridge::isPluginActive(self::SECURITY_KIT, $options);
+        $ckInfo = EcosystemBridge::cacheKitStatus($options);
         $seCfg = $seActive ? self::loadSitemapExpertConfig($options) : [];
 
         $capabilities = [
@@ -57,9 +61,10 @@ final class SynergyDetector
                     (int) ($seCfg['enableRobotsRoute'] ?? 0) === 1,
                     (int) ($seokitConfig['enableRobotsRoute'] ?? 0) === 1
                 ),
-                'conflict' => $seActive
-                    && (int) ($seCfg['enableRobotsRoute'] ?? 0) === 1
-                    && (int) ($seokitConfig['enableRobotsRoute'] ?? 0) === 1
+                'conflict' =>
+                    $seActive
+                        && (int) ($seCfg['enableRobotsRoute'] ?? 0) === 1
+                        && (int) ($seokitConfig['enableRobotsRoute'] ?? 0) === 1
             ],
             'indexnow' => [
                 'label' => 'IndexNow 推送',
@@ -68,9 +73,10 @@ final class SynergyDetector
                     (int) ($seCfg['enableIndexNow'] ?? 0) === 1,
                     (int) ($seokitConfig['enableIndexNow'] ?? 0) === 1
                 ),
-                'conflict' => $seActive
-                    && (int) ($seCfg['enableIndexNow'] ?? 0) === 1
-                    && (int) ($seokitConfig['enableIndexNow'] ?? 0) === 1
+                'conflict' =>
+                    $seActive
+                        && (int) ($seCfg['enableIndexNow'] ?? 0) === 1
+                        && (int) ($seokitConfig['enableIndexNow'] ?? 0) === 1
             ],
             'baidu' => [
                 'label' => '百度主动推送',
@@ -79,26 +85,61 @@ final class SynergyDetector
                     (int) ($seCfg['enableBaiduPush'] ?? 0) === 1 || (int) ($seCfg['enableBaiduFastPush'] ?? 0) === 1,
                     (int) ($seokitConfig['enableBaiduPush'] ?? 0) === 1
                 ),
-                'conflict' => $seActive
-                    && ((int) ($seCfg['enableBaiduPush'] ?? 0) === 1 || (int) ($seCfg['enableBaiduFastPush'] ?? 0) === 1)
-                    && (int) ($seokitConfig['enableBaiduPush'] ?? 0) === 1
+                'conflict' =>
+                    $seActive
+                        && (
+                            (int) ($seCfg['enableBaiduPush'] ?? 0) === 1
+                            || (int) ($seCfg['enableBaiduFastPush'] ?? 0) === 1
+                        )
+                        && (int) ($seokitConfig['enableBaiduPush'] ?? 0) === 1
             ]
         ];
 
         $themeName = is_string($options->theme) ? $options->theme : '';
         $themeHeaderOk = self::checkThemeCallsHeader($options);
-        $siteUrl = $options->siteUrl;
+        $siteUrl = is_string($options->siteUrl) ? $options->siteUrl : '';
         $isHttps = strpos(strtolower($siteUrl), 'https://') === 0;
         $rewriteOn = (int) $options->rewrite === 1;
 
-        $physicalRobots = defined('__TYPECHO_ROOT_DIR__')
-            && is_file(rtrim(__TYPECHO_ROOT_DIR__, '/\\') . '/robots.txt');
-        $physicalSitemap = defined('__TYPECHO_ROOT_DIR__')
-            && is_file(rtrim(__TYPECHO_ROOT_DIR__, '/\\') . '/sitemap.xml');
+        $physicalRobots =
+            defined('__TYPECHO_ROOT_DIR__')
+            && is_file(rtrim((string) constant('__TYPECHO_ROOT_DIR__'), '/\\') . '/robots.txt');
+        $physicalSitemap =
+            defined('__TYPECHO_ROOT_DIR__')
+            && is_file(rtrim((string) constant('__TYPECHO_ROOT_DIR__'), '/\\') . '/sitemap.xml');
 
         $routing = is_array($options->routingTable) ? $options->routingTable : [];
         unset($routing[0]);
         $routeConflicts = RouteRegistrar::detectConflicts($seokitConfig, $routing);
+
+        $ecosystem = [
+            self::CACHE_KIT => [
+                'label' => 'CacheKit 对象缓存',
+                'active' => $ckInfo['active'],
+                'detail' => $ckInfo['available']
+                    ? '已连接（' . strtoupper($ckInfo['driver']) . '）'
+                    : ($ckInfo['active'] ? '已启用（当前不可用，已回退文件缓存）' : '未启用（使用独立文件缓存）'),
+                'panel' => 'CacheKit/panel/console.php'
+            ],
+            self::SPEED_KIT => [
+                'label' => 'SpeedKit 加速中心',
+                'active' => $skActive,
+                'detail' => $skActive ? '已启用（支持精准标签 Purge 联动）' : '未启用',
+                'panel' => 'SpeedKit/panel/console.php'
+            ],
+            self::SECURITY_KIT => [
+                'label' => 'SecurityKit 安全中心',
+                'active' => $secActive,
+                'detail' => $secActive ? '已启用（生态协同）' : '未启用',
+                'panel' => 'SecurityKit/panel/console.php'
+            ],
+            self::SITEMAP_EXPERT => [
+                'label' => 'SitemapExpert',
+                'active' => $seActive,
+                'detail' => $seActive ? '已启用（接管专业分片 Sitemap）' : '未启用',
+                'panel' => ''
+            ]
+        ];
 
         return [
             'phpVersion' => PHP_VERSION,
@@ -107,6 +148,10 @@ final class SynergyDetector
             'isHttps' => $isHttps,
             'rewriteOn' => $rewriteOn,
             'sitemapExpertActive' => $seActive,
+            'speedKitActive' => $skActive,
+            'securityKitActive' => $secActive,
+            'cacheKit' => $ckInfo,
+            'ecosystem' => $ecosystem,
             'capabilities' => $capabilities,
             'themeName' => $themeName,
             'themeHeaderOk' => $themeHeaderOk,
@@ -155,8 +200,9 @@ final class SynergyDetector
         });
         try {
             $cfg = $options->plugin(self::SITEMAP_EXPERT);
+            $raw = is_object($cfg) && method_exists($cfg, 'toArray') ? $cfg->toArray() : (array) $cfg;
 
-            return (is_object($cfg) && method_exists($cfg, 'toArray')) ? $cfg->toArray() : (array) $cfg;
+            return is_array($raw) ? $raw : [];
         } catch (PluginException $e) {
             return [];
         } finally {

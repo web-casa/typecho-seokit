@@ -1,0 +1,90 @@
+version = "1"
+php-version = "7.4"
+allow-unsupported-php-version = true
+
+[parser]
+enable-short-tags = false
+
+[source]
+paths = [
+  "Plugin.php",
+  "AdminAction.php",
+  "PublicAction.php",
+  "Service",
+  "tests",
+]
+includes = [
+  "vendor",
+  ".cache/typecho-cores/v1.3.0/var",
+  "tests/phpstan-bootstrap.php",
+  "stubs/cachekit.php",
+  "stubs/speedkit.php",
+  "stubs/sitemapexpert.php",
+]
+excludes = [
+  "dist",
+  "docs",
+]
+
+[formatter]
+print-width = 120
+tab-width = 4
+use-tabs = false
+end-of-line = "lf"
+single-quote = true
+trailing-comma = false
+parentheses-in-exit-and-die = false
+array-table-style-alignment = false
+empty-line-before-return = true
+sort-uses = "alphanumeric-ascending"
+excludes = ["panel.php"]
+
+[linter]
+integrations = ["phpunit"]
+excludes = ["tests/phpstan-bootstrap.php", "stubs"]
+
+[linter.rules]
+ambiguous-function-call = { enabled = false }
+literal-named-argument = { enabled = false }
+no-error-control-operator = { enabled = false }
+assertion-style = { enabled = false }
+no-isset = { enabled = false }
+no-else-clause = { enabled = false }
+no-empty-catch-clause = { enabled = false }
+no-shorthand-ternary = { enabled = false }
+no-nested-ternary = { enabled = false }
+no-boolean-flag-parameter = { enabled = false }
+prefer-early-continue = { enabled = false }
+prefer-arrow-function = { enabled = false }
+readable-literal = { enabled = false }
+inline-variable-return = { enabled = false }
+no-literal-password = { exclude = ["tests", "Service/ConfigManager.php", "Service/TemplateVars.php"] }
+no-request-variable = { exclude = ["tests/TestCase/TypechoSqliteTestCase.php"] }
+no-insecure-comparison = { exclude = ["Service/ConfigManager.php"] }
+cyclomatic-complexity = { enabled = false }
+kan-defect = { enabled = false }
+halstead = { enabled = false }
+too-many-methods = { enabled = false }
+too-many-properties = { enabled = false }
+excessive-method-length = { enabled = false }
+excessive-parameter-list = { enabled = false }
+single-class-per-file = { exclude = ["tests"] }
+file-name = { exclude = ["tests"] }
+
+[analyzer]
+find-unused-expressions = true
+find-unused-definitions = true
+check-use-statements = true
+allow-possibly-undefined-array-keys = true
+excludes = ["tests"]
+ignore = [
+  # Typecho PluginInterface docblock declares void while runtime displays returned string notices.
+  { code = "incompatible-return-type", in = "Plugin.php" },
+  # Typecho Db::fetchRow/fetchAll return untyped array<array-key, mixed>.
+  "less-specific-argument",
+  "less-specific-nested-argument-type",
+  "less-specific-return-statement",
+  "less-specific-nested-return-statement",
+  "property-type-coercion",
+  "possibly-invalid-argument",
+]

@@ -25,10 +25,46 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
     public function testLegacyCustomFieldsPreservedOnFirstUpsertAndLinkCountInsert(): void
     {
         $cid = $this->insertContent(['title' => '老站历史文章', 'slug' => 'legacy-post', 'status' => 'publish']);
-        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'canonical', 'type' => 'str', 'str_value' => 'https://example.org/a', 'int_value' => 0, 'float_value' => 0.0]));
-        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'noindex', 'type' => 'str', 'str_value' => '1', 'int_value' => 0, 'float_value' => 0.0]));
-        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'sitemap_exclude', 'type' => 'str', 'str_value' => '1', 'int_value' => 0, 'float_value' => 0.0]));
-        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'og_image', 'type' => 'str', 'str_value' => 'https://example.org/og.jpg', 'int_value' => 0, 'float_value' => 0.0]));
+        $this->db->query($this->db
+            ->insert('table.fields')
+            ->rows([
+                'cid' => $cid,
+                'name' => 'canonical',
+                'type' => 'str',
+                'str_value' => 'https://example.org/a',
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]));
+        $this->db->query($this->db
+            ->insert('table.fields')
+            ->rows([
+                'cid' => $cid,
+                'name' => 'noindex',
+                'type' => 'str',
+                'str_value' => '1',
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]));
+        $this->db->query($this->db
+            ->insert('table.fields')
+            ->rows([
+                'cid' => $cid,
+                'name' => 'sitemap_exclude',
+                'type' => 'str',
+                'str_value' => '1',
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]));
+        $this->db->query($this->db
+            ->insert('table.fields')
+            ->rows([
+                'cid' => $cid,
+                'name' => 'og_image',
+                'type' => 'str',
+                'str_value' => 'https://example.org/og.jpg',
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]));
 
         // Simulate bulk edit only modifying SEO title on a post with NO existing seokit_meta row.
         MetaRepository::upsert($this->db, 'post', $cid, ['seo_title' => '新标题']);
@@ -59,16 +95,58 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         $self = 'https://example.com/archives/1/';
 
         // Relative self canonical MUST be accepted as indexable!
-        self::assertTrue(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => '/archives/1/'], [], $self, $now, $resolver));
+        self::assertTrue(EligibilityPolicy::isSearchIndexable(
+            $row,
+            ['canonical_url' => '/archives/1/'],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
         // Different canonical MUST be rejected.
-        self::assertFalse(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => 'https://example.com/archives/2/'], [], $self, $now, $resolver));
+        self::assertFalse(EligibilityPolicy::isSearchIndexable(
+            $row,
+            ['canonical_url' => 'https://example.com/archives/2/'],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
         // Query string differences MUST be preserved during comparison.
-        self::assertFalse(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => 'https://example.com/archives/1/?lang=en'], [], $self, $now, $resolver));
+        self::assertFalse(EligibilityPolicy::isSearchIndexable(
+            $row,
+            ['canonical_url' => 'https://example.com/archives/1/?lang=en'],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
 
         // sitemap_exclude=1 excludes from Sitemap & llms.txt but NOT from Markdown delivery!
-        self::assertFalse(EligibilityPolicy::isSitemapEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
-        self::assertFalse(EligibilityPolicy::isLlmsTxtEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
-        self::assertTrue(EligibilityPolicy::isMarkdownEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
+        self::assertFalse(EligibilityPolicy::isSitemapEligible(
+            $row,
+            ['sitemap_exclude' => 1],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
+        self::assertFalse(EligibilityPolicy::isLlmsTxtEligible(
+            $row,
+            ['sitemap_exclude' => 1],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
+        self::assertTrue(EligibilityPolicy::isMarkdownEligible(
+            $row,
+            ['sitemap_exclude' => 1],
+            [],
+            $self,
+            $now,
+            $resolver
+        ));
 
         // Paginated archive self-referencing canonical & automatic page title suffix.
         $this->insertUser();
@@ -96,18 +174,44 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
 
         $options = $this->reloadOptions();
         $now = time();
-        $c1 = $this->insertContent(['title' => '公开一', 'slug' => 'pub1', 'status' => 'publish', 'created' => $now - 120]);
-        $c2 = $this->insertContent(['title' => '公开二', 'slug' => 'pub2', 'status' => 'publish', 'created' => $now - 90]);
-        $cFut = $this->insertContent(['title' => '定时文章', 'slug' => 'fut', 'status' => 'publish', 'created' => $now + 3600]);
-        $cPw = $this->insertContent(['title' => '密码文章', 'slug' => 'pw', 'status' => 'publish', 'created' => $now - 60, 'password' => 'secret']);
+        $c1 = $this->insertContent([
+            'title' => '公开一',
+            'slug' => 'pub1',
+            'status' => 'publish',
+            'created' => $now - 120
+        ]);
+        $c2 = $this->insertContent([
+            'title' => '公开二',
+            'slug' => 'pub2',
+            'status' => 'publish',
+            'created' => $now - 90
+        ]);
+        $cFut = $this->insertContent([
+            'title' => '定时文章',
+            'slug' => 'fut',
+            'status' => 'publish',
+            'created' => $now + 3600
+        ]);
+        $cPw = $this->insertContent([
+            'title' => '密码文章',
+            'slug' => 'pw',
+            'status' => 'publish',
+            'created' => $now - 60,
+            'password' => 'secret'
+        ]);
 
         $step = UrlIndexService::rebuildChunk($this->db, $options, 0, 50, $now);
         self::assertTrue($step['done']);
-        $resolved = UrlIndexService::resolvePublicPathsToCids($this->db, $options, [
-            '/archives/' . $c1 . '/',
-            '/archives/' . $cFut . '/',
-            '/archives/' . $cPw . '/'
-        ], $now);
+        $resolved = UrlIndexService::resolvePublicPathsToCids(
+            $this->db,
+            $options,
+            [
+                '/archives/' . $c1 . '/',
+                '/archives/' . $cFut . '/',
+                '/archives/' . $cPw . '/'
+            ],
+            $now
+        );
         self::assertSame($c1, $resolved['/archives/' . $c1]);
         self::assertArrayNotHasKey('/archives/' . $cFut, $resolved);
         self::assertArrayNotHasKey('/archives/' . $cPw, $resolved);
@@ -153,8 +257,8 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
             'title' => 'Linux 服务器安全加固指南',
             'slug' => 'linux-security',
             'status' => 'publish',
-            'created' => $now - 200 * 86400,
-            'modified' => $now - 200 * 86400,
+            'created' => $now - (200 * 86400),
+            'modified' => $now - (200 * 86400),
             'text' => '<!--markdown-->' . str_repeat('服务器安全配置是运维核心任务。', 15) . ' ![](/a.png)'
         ]);
         $cChild = $this->insertContent([
@@ -201,21 +305,47 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         $linkIssues = HealthAuditService::queryLinkIssues($this->db, $options, '', 1, 20, $now);
         self::assertSame(2, $linkIssues['total']);
 
+        // Regression: queryBulkContents() MUST handle SQL LIKE wildcards without quoted ESCAPE keyword errors.
+        $cWild = $this->insertContent([
+            'title' => '100%_safe 调优记录',
+            'slug' => 'safe-pct-guide',
+            'status' => 'publish',
+            'created' => $now - 40
+        ]);
+        $wildRes = HealthAuditService::queryBulkContents($this->db, $options, '', '100%_safe', 1, 20, $now);
+        self::assertSame(1, $wildRes['total']);
+        self::assertSame($cWild, (int) $wildRes['rows'][0]['cid']);
+        $wildMiss = HealthAuditService::queryBulkContents($this->db, $options, '', '100X_safe', 1, 20, $now);
+        self::assertSame(0, $wildMiss['total']);
+
         // InternalLinkRecommender must recommend cornerstone post matching focus keyword & body,
         // and MUST NOT recommend unrelated orphan posts solely from the orphan boost.
-        $recs = InternalLinkRecommender::recommend($this->db, $options, [
-            'cid' => $cChild,
-            'title' => 'Nginx 性能调优与服务器安全',
-            'text' => '本文探讨服务器安全最佳实践。',
-            'focus_kw' => '服务器安全'
-        ], 5, $now);
+        $recs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => $cChild,
+                'title' => 'Nginx 性能调优与服务器安全',
+                'text' => '本文探讨服务器安全最佳实践。',
+                'focus_kw' => '服务器安全'
+            ],
+            5,
+            $now
+        );
         self::assertNotEmpty($recs);
         self::assertSame($cPillar, $recs[0]['cid']);
         self::assertSame('服务器安全', $recs[0]['anchor']);
         self::assertNotContains($cUnrelatedOrphan, array_column($recs, 'cid'));
 
         // Ensure LinkGraph uses URL index cleanly.
-        LinkGraphService::rebuildForSource($this->db, $options, $cChild, 'post', '[安全指南](/archives/' . $cPillar . '/)', true);
+        LinkGraphService::rebuildForSource(
+            $this->db,
+            $options,
+            $cChild,
+            'post',
+            '[安全指南](/archives/' . $cPillar . '/)',
+            true
+        );
         $edges = InternalLinkRecommender::inspectLinksForPost($this->db, $options, $cPillar);
         self::assertCount(1, $edges['incoming']);
         self::assertSame($cChild, $edges['incoming'][0]['cid']);

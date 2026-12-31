@@ -66,7 +66,12 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
         $cfg = ConfigManager::defaults();
         self::assertSame('noindex, follow', EligibilityPolicy::resolveRobotsDirective('search', 1, $cfg, []));
         self::assertSame('noindex, follow', EligibilityPolicy::resolveRobotsDirective('tag', 1, $cfg, []));
-        self::assertSame('index, follow, max-image-preview:large', EligibilityPolicy::resolveRobotsDirective('post', 1, $cfg, []));
+        self::assertSame('index, follow, max-image-preview:large', EligibilityPolicy::resolveRobotsDirective(
+            'post',
+            1,
+            $cfg,
+            []
+        ));
         self::assertSame('noindex, nofollow', EligibilityPolicy::resolveRobotsDirective('post', 1, $cfg, [], [], true));
 
         $options = $this->reloadOptions();
@@ -86,7 +91,11 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
     {
         $this->insertUser();
         $options = $this->reloadOptions();
-        $cid = $this->insertContent(['title' => '基石指南', 'slug' => 'cornerstone', 'text' => '<!--markdown-->这是基石内容。']);
+        $cid = $this->insertContent([
+            'title' => '基石指南',
+            'slug' => 'cornerstone',
+            'text' => '<!--markdown-->这是基石内容。'
+        ]);
         MetaRepository::upsert($this->db, 'post', $cid, ['is_cornerstone' => 1, 'seo_desc' => '核心 SEO 指南摘要']);
 
         $cfg = ConfigManager::defaults();
@@ -107,8 +116,16 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
         // Simulate SitemapExpert already owning /sitemap.xml and /robots.txt.
         $existingRoutes = [
             'index' => ['url' => '/', 'widget' => '\Widget\Archive', 'action' => 'render'],
-            'sitemap_xml_index' => ['url' => '/sitemap.xml', 'widget' => '\TypechoPlugin\SitemapExpert\PublicAction', 'action' => 'index'],
-            'sitemap_txt_robots' => ['url' => '/robots.txt', 'widget' => '\TypechoPlugin\SitemapExpert\PublicAction', 'action' => 'robots']
+            'sitemap_xml_index' => [
+                'url' => '/sitemap.xml',
+                'widget' => '\TypechoPlugin\SitemapExpert\PublicAction',
+                'action' => 'index'
+            ],
+            'sitemap_txt_robots' => [
+                'url' => '/robots.txt',
+                'widget' => '\TypechoPlugin\SitemapExpert\PublicAction',
+                'action' => 'robots'
+            ]
         ];
         $encode = version_compare(\Typecho\Common::VERSION, '1.3.0', '>=') ? 'json_encode' : 'serialize';
         $this->seedDefaultOptions([
@@ -135,15 +152,17 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
     public function testCategoryTrailExpandsAncestorHierarchySafely(): void
     {
         $this->db->query(
-            $this->db->insert('table.metas')->rows([
-                'name' => '技术架构',
-                'slug' => 'tech',
-                'type' => 'category',
-                'description' => '',
-                'count' => 0,
-                'order' => 1,
-                'parent' => 0
-            ]),
+            $this->db
+                ->insert('table.metas')
+                ->rows([
+                    'name' => '技术架构',
+                    'slug' => 'tech',
+                    'type' => 'category',
+                    'description' => '',
+                    'count' => 0,
+                    'order' => 1,
+                    'parent' => 0
+                ]),
             \Typecho\Db::WRITE
         );
         $parentRow = $this->db->fetchRow(
@@ -152,15 +171,17 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
         $parentMid = is_array($parentRow) ? (int) $parentRow['mid'] : 0;
 
         $this->db->query(
-            $this->db->insert('table.metas')->rows([
-                'name' => '云原生部署',
-                'slug' => 'cloud-native',
-                'type' => 'category',
-                'description' => '',
-                'count' => 0,
-                'order' => 1,
-                'parent' => $parentMid
-            ]),
+            $this->db
+                ->insert('table.metas')
+                ->rows([
+                    'name' => '云原生部署',
+                    'slug' => 'cloud-native',
+                    'type' => 'category',
+                    'description' => '',
+                    'count' => 0,
+                    'order' => 1,
+                    'parent' => $parentMid
+                ]),
             \Typecho\Db::WRITE
         );
         $childRow = $this->db->fetchRow(

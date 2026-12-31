@@ -127,7 +127,9 @@ final class RouteRegistrar
 
         if ($conflicts !== []) {
             if (!$skipConflicts) {
-                throw new PluginException(implode('；', array_values($conflicts)) . '。请先停用冲突插件或关闭对应开关。');
+                throw new PluginException(
+                    implode('；', array_values($conflicts)) . '。请先停用冲突插件或关闭对应开关。'
+                );
             }
             foreach (array_keys($conflicts) as $conflictName) {
                 unset($desired[$conflictName]);

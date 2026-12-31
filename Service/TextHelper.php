@@ -114,8 +114,16 @@ final class TextHelper
             $first = $clean[0];
             $lead = $trimmed !== '' ? $trimmed[0] : '';
             if (
-                $first === '=' || $first === '+' || $first === '-' || $first === '@' || $first === "\t" || $first === "\r"
-                || $lead === '=' || $lead === '+' || $lead === '-' || $lead === '@'
+                $first === '='
+                || $first === '+'
+                || $first === '-'
+                || $first === '@'
+                || $first === "\t"
+                || $first === "\r"
+                || $lead === '='
+                || $lead === '+'
+                || $lead === '-'
+                || $lead === '@'
             ) {
                 return "'" . $clean;
             }
@@ -230,7 +238,8 @@ final class TextHelper
      */
     public static function encodeJsonForScript(array $data): string
     {
-        $flags = JSON_UNESCAPED_UNICODE
+        $flags =
+            JSON_UNESCAPED_UNICODE
             | JSON_UNESCAPED_SLASHES
             | JSON_HEX_TAG
             | JSON_HEX_AMP
@@ -341,7 +350,11 @@ final class TextHelper
         }
 
         $cjkCount = preg_match_all('/[\x{4E00}-\x{9FFF}\x{3400}-\x{4DBF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $clean);
-        $withoutCjk = (string) preg_replace('/[\x{4E00}-\x{9FFF}\x{3400}-\x{4DBF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', ' ', $clean);
+        $withoutCjk = (string) preg_replace(
+            '/[\x{4E00}-\x{9FFF}\x{3400}-\x{4DBF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u',
+            ' ',
+            $clean
+        );
         $wordCount = preg_match_all('/[A-Za-z0-9]+(?:[\'-][A-Za-z0-9]+)*/u', $withoutCjk);
 
         return (is_int($cjkCount) ? $cjkCount : 0) + (is_int($wordCount) ? $wordCount : 0);
@@ -373,10 +386,7 @@ final class TextHelper
             return (($c0 & 0x0F) << 12) | ((ord($ch[1]) & 0x3F) << 6) | (ord($ch[2]) & 0x3F);
         }
 
-        return (($c0 & 0x07) << 18)
-            | ((ord($ch[1]) & 0x3F) << 12)
-            | ((ord($ch[2]) & 0x3F) << 6)
-            | (ord($ch[3]) & 0x3F);
+        return (($c0 & 0x07) << 18) | ((ord($ch[1]) & 0x3F) << 12) | ((ord($ch[2]) & 0x3F) << 6) | (ord($ch[3]) & 0x3F);
     }
 
     public static function parseMultilineUrls(string $raw): string
@@ -446,14 +456,14 @@ final class TextHelper
             return $value;
         }
         if (is_int($value) || is_float($value)) {
-            return ((float) $value) !== 0.0;
+            return (float) $value !== 0.0;
         }
         if (is_string($value)) {
             $lower = strtolower(self::trim($value));
             if (in_array($lower, ['1', 'true', 'yes', 'on'], true)) {
                 return true;
             }
-            if (is_numeric($lower) && ((float) $lower) !== 0.0) {
+            if (is_numeric($lower) && (float) $lower !== 0.0) {
                 return true;
             }
         }

@@ -39,7 +39,14 @@ final class LinkGraphService
             }
         }
 
-        if (preg_match_all('/<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)<\/a>/is', $body, $html, PREG_SET_ORDER) > 0) {
+        if (
+            preg_match_all(
+                '/<a\b[^>]*\bhref\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)<\/a>/is',
+                $body,
+                $html,
+                PREG_SET_ORDER
+            ) > 0
+        ) {
             foreach ($html as $match) {
                 $path = $resolver->toLocalPath((string) $match[1]);
                 if ($path !== null && $path !== '/') {
@@ -84,7 +91,11 @@ final class LinkGraphService
             $resolver = new TrustedUrlResolver($db, $options);
             $extracted = self::extractInternalLinks($rawContent, $resolver);
             if ($extracted !== []) {
-                $map = $pathToCidMap ?? UrlIndexService::resolvePublicPathsToCids($db, $options, array_keys($extracted));
+                $map = $pathToCidMap ?? UrlIndexService::resolvePublicPathsToCids(
+                    $db,
+                    $options,
+                    array_keys($extracted)
+                );
                 $now = time();
                 foreach ($extracted as $path => $anchor) {
                     if (!isset($map[$path])) {
@@ -95,15 +106,12 @@ final class LinkGraphService
                         continue;
                     }
                     $newTargets[$targetCid] = $targetCid;
-                    $db->query(
-                        $db->insert('table.' . DatabaseMigrator::TABLE_LINKS)->rows([
-                            'source_cid' => $sourceCid,
-                            'target_cid' => $targetCid,
-                            'anchor_text' => $anchor,
-                            'created_at' => $now
-                        ]),
-                        Db::WRITE
-                    );
+                    $db->query($db->insert('table.' . DatabaseMigrator::TABLE_LINKS)->rows([
+                        'source_cid' => $sourceCid,
+                        'target_cid' => $targetCid,
+                        'anchor_text' => $anchor,
+                        'created_at' => $now
+                    ]), Db::WRITE);
                 }
             }
         }
@@ -128,14 +136,8 @@ final class LinkGraphService
 
         $oldTargets = self::getOutgoingTargets($db, $cid);
         $oldSources = self::getIncomingSources($db, $cid);
-        $db->query(
-            $db->delete('table.' . DatabaseMigrator::TABLE_LINKS)->where('source_cid = ?', $cid),
-            Db::WRITE
-        );
-        $db->query(
-            $db->delete('table.' . DatabaseMigrator::TABLE_LINKS)->where('target_cid = ?', $cid),
-            Db::WRITE
-        );
+        $db->query($db->delete('table.' . DatabaseMigrator::TABLE_LINKS)->where('source_cid = ?', $cid), Db::WRITE);
+        $db->query($db->delete('table.' . DatabaseMigrator::TABLE_LINKS)->where('target_cid = ?', $cid), Db::WRITE);
 
         foreach ($oldTargets as $targetCid) {
             self::refreshIncomingCount($db, $targetCid);
@@ -157,11 +159,8 @@ final class LinkGraphService
         }
 
         try {
-            $cntRow = $db->fetchObject(
-                $db->select(['COUNT(*)' => 'cnt'])
-                    ->from('table.' . DatabaseMigrator::TABLE_LINKS)
-                    ->where('source_cid = ?', $sourceCid)
-            );
+            $cntRow = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
+            . DatabaseMigrator::TABLE_LINKS)->where('source_cid = ?', $sourceCid));
             $count = is_object($cntRow) ? (int) $cntRow->cnt : 0;
             $contentRow = $db->fetchRow(
                 $db->select('type')->from('table.contents')->where('cid = ?', $sourceCid)->limit(1)
@@ -186,7 +185,8 @@ final class LinkGraphService
     {
         try {
             $rows = $db->fetchAll(
-                $db->select('source_cid')
+                $db
+                    ->select('source_cid')
                     ->from('table.' . DatabaseMigrator::TABLE_LINKS)
                     ->where('target_cid = ?', $targetCid)
             );
@@ -214,7 +214,8 @@ final class LinkGraphService
         $now = $now ?? time();
         $resolver = new TrustedUrlResolver($db, $options);
         $rows = $db->fetchAll(
-            $db->select('cid', 'slug', 'created', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'slug', 'created', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type IN ?', ['post', 'page'])
                 ->where('status = ?', 'publish')
@@ -222,7 +223,8 @@ final class LinkGraphService
         );
 
         $relRows = $db->fetchAll(
-            $db->select('r.cid', 'r.mid')
+            $db
+                ->select('r.cid', 'r.mid')
                 ->from('table.relationships AS r')
                 ->join('table.metas AS m', 'm.mid = r.mid')
                 ->where('m.type = ?', 'category')
@@ -287,11 +289,8 @@ final class LinkGraphService
         }
 
         try {
-            $cntRow = $db->fetchObject(
-                $db->select(['COUNT(DISTINCT source_cid)' => 'cnt'])
-                    ->from('table.' . DatabaseMigrator::TABLE_LINKS)
-                    ->where('target_cid = ?', $targetCid)
-            );
+            $cntRow = $db->fetchObject($db->select(['COUNT(DISTINCT source_cid)' => 'cnt'])->from('table.'
+            . DatabaseMigrator::TABLE_LINKS)->where('target_cid = ?', $targetCid));
             $count = is_object($cntRow) ? (int) $cntRow->cnt : 0;
 
             $contentRow = $db->fetchRow(
@@ -318,7 +317,8 @@ final class LinkGraphService
     {
         try {
             $rows = $db->fetchAll(
-                $db->select('target_cid')
+                $db
+                    ->select('target_cid')
                     ->from('table.' . DatabaseMigrator::TABLE_LINKS)
                     ->where('source_cid = ?', $sourceCid)
             );
@@ -342,7 +342,8 @@ final class LinkGraphService
         }
 
         $exists = $db->fetchRow(
-            $db->select('id')
+            $db
+                ->select('id')
                 ->from('table.' . DatabaseMigrator::TABLE_META)
                 ->where('object_type = ? AND object_id = ?', $objectType, $cid)
                 ->limit(1)
@@ -350,7 +351,8 @@ final class LinkGraphService
 
         if (is_array($exists) && $exists !== []) {
             $db->query(
-                $db->update('table.' . DatabaseMigrator::TABLE_META)
+                $db
+                    ->update('table.' . DatabaseMigrator::TABLE_META)
                     ->rows([$column => max(0, $value)])
                     ->where('object_type = ? AND object_id = ?', $objectType, $cid),
                 Db::WRITE
@@ -359,10 +361,7 @@ final class LinkGraphService
             $base = MetaRepository::seedFromLegacyFields($db, $objectType, $cid);
             $base[$column] = max(0, $value);
             $base['updated_at'] = time();
-            $db->query(
-                $db->insert('table.' . DatabaseMigrator::TABLE_META)->rows($base),
-                Db::WRITE
-            );
+            $db->query($db->insert('table.' . DatabaseMigrator::TABLE_META)->rows($base), Db::WRITE);
         }
     }
 }

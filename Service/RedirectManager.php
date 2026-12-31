@@ -33,8 +33,28 @@ final class RedirectManager
     ];
 
     private const NOISY_404_EXTENSIONS = [
-        'ico', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif',
-        'css', 'js', 'map', 'woff', 'woff2', 'ttf', 'eot', 'env', 'git', 'php', 'asp', 'aspx', 'jsp'
+        'ico',
+        'png',
+        'jpg',
+        'jpeg',
+        'gif',
+        'webp',
+        'svg',
+        'bmp',
+        'avif',
+        'css',
+        'js',
+        'map',
+        'woff',
+        'woff2',
+        'ttf',
+        'eot',
+        'env',
+        'git',
+        'php',
+        'asp',
+        'aspx',
+        'jsp'
     ];
 
     public static function pathHash(string $matchType, string $normalizedPath): string
@@ -97,7 +117,7 @@ final class RedirectManager
             return ['ok' => false, 'error' => '该路径属于后台、Action 或系统保留端点，禁止重定向。', 'id' => 0];
         }
 
-        $isGone = ($statusCode === 410 || $statusCode === 451);
+        $isGone = $statusCode === 410 || $statusCode === 451;
         $targetUrl = '';
         if (!$isGone) {
             $targetUrl = TextHelper::sanitizeUrl($rawTarget, true);
@@ -106,7 +126,11 @@ final class RedirectManager
             }
             $isExternal = $targetUrl[0] !== '/';
             if ($isExternal && !$allowExternal) {
-                return ['ok' => false, 'error' => '默认仅允许同站相对路径重定向；外链跳转需管理员开启允许外链开关。', 'id' => 0];
+                return [
+                    'ok' => false,
+                    'error' => '默认仅允许同站相对路径重定向；外链跳转需管理员开启允许外链开关。',
+                    'id' => 0
+                ];
             }
             if (!$isExternal) {
                 $normTarget = TextHelper::normalizePath($targetUrl);
@@ -127,7 +151,8 @@ final class RedirectManager
 
             // Flatten existing rules that pointed directly to $sourcePath so they jump straight to $targetUrl.
             $existingIncoming = $db->fetchAll(
-                $db->select('id', 'source_path')
+                $db
+                    ->select('id', 'source_path')
                     ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->where('match_type = ?', 'exact')
                     ->where('target_url = ?', $sourcePath)
@@ -143,7 +168,8 @@ final class RedirectManager
                     );
                 } else {
                     $db->query(
-                        $db->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                        $db
+                            ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                             ->rows(['target_url' => $targetUrl])
                             ->where('id = ?', (int) $row['id']),
                         Db::WRITE
@@ -165,7 +191,8 @@ final class RedirectManager
         ];
 
         $existing = $db->fetchRow(
-            $db->select('id')
+            $db
+                ->select('id')
                 ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                 ->where('path_hash = ?', $hash)
                 ->limit(1)
@@ -173,7 +200,10 @@ final class RedirectManager
         if (is_array($existing) && isset($existing['id'])) {
             $id = (int) $existing['id'];
             $db->query(
-                $db->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)->rows($data)->where('id = ?', $id),
+                $db
+                    ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                    ->rows($data)
+                    ->where('id = ?', $id),
                 Db::WRITE
             );
 
@@ -183,10 +213,7 @@ final class RedirectManager
         $data['hits'] = 0;
         $data['last_hit_at'] = 0;
         $data['created_at'] = $now;
-        $id = (int) $db->query(
-            $db->insert('table.' . DatabaseMigrator::TABLE_REDIRECTS)->rows($data),
-            Db::WRITE
-        );
+        $id = (int) $db->query($db->insert('table.' . DatabaseMigrator::TABLE_REDIRECTS)->rows($data), Db::WRITE);
 
         return ['ok' => true, 'error' => '', 'id' => $id];
     }
@@ -208,7 +235,8 @@ final class RedirectManager
         try {
             $hash = self::pathHash('exact', $path);
             $exact = $db->fetchRow(
-                $db->select()
+                $db
+                    ->select()
                     ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->where('enabled = ? AND match_type = ? AND path_hash = ?', 1, 'exact', $hash)
                     ->limit(1)
@@ -218,7 +246,8 @@ final class RedirectManager
             }
 
             $prefixes = $db->fetchAll(
-                $db->select()
+                $db
+                    ->select()
                     ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->where('enabled = ? AND match_type = ?', 1, 'prefix')
             );
@@ -289,7 +318,8 @@ final class RedirectManager
 
             if ($id > 0) {
                 $db->query(
-                    $db->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                    $db
+                        ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                         ->expression('hits', 'hits + 1')
                         ->rows(['last_hit_at' => time()])
                         ->where('id = ?', $id),
@@ -386,14 +416,16 @@ final class RedirectManager
 
         try {
             $existing = $db->fetchRow(
-                $db->select('id')
+                $db
+                    ->select('id')
                     ->from('table.' . DatabaseMigrator::TABLE_LOGS_404)
                     ->where('path_hash = ?', $hash)
                     ->limit(1)
             );
             if (is_array($existing) && isset($existing['id'])) {
                 $db->query(
-                    $db->update('table.' . DatabaseMigrator::TABLE_LOGS_404)
+                    $db
+                        ->update('table.' . DatabaseMigrator::TABLE_LOGS_404)
                         ->expression('hits', 'hits + 1')
                         ->rows(['last_seen_at' => $now, 'referer' => $referer, 'user_agent' => $ua])
                         ->where('id = ?', (int) $existing['id']),
@@ -403,18 +435,15 @@ final class RedirectManager
                 return;
             }
 
-            $db->query(
-                $db->insert('table.' . DatabaseMigrator::TABLE_LOGS_404)->rows([
-                    'path_hash' => $hash,
-                    'request_path' => $path,
-                    'referer' => $referer,
-                    'user_agent' => $ua,
-                    'hits' => 1,
-                    'first_seen_at' => $now,
-                    'last_seen_at' => $now
-                ]),
-                Db::WRITE
-            );
+            $db->query($db->insert('table.' . DatabaseMigrator::TABLE_LOGS_404)->rows([
+                'path_hash' => $hash,
+                'request_path' => $path,
+                'referer' => $referer,
+                'user_agent' => $ua,
+                'hits' => 1,
+                'first_seen_at' => $now,
+                'last_seen_at' => $now
+            ]), Db::WRITE);
 
             self::enforce404Cap($db, max(10, $maxRows));
         } catch (Throwable $e) {
@@ -450,9 +479,8 @@ final class RedirectManager
 
     private static function enforce404Cap(Db $db, int $maxRows): void
     {
-        $cntObj = $db->fetchObject(
-            $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_LOGS_404)
-        );
+        $cntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
+        . DatabaseMigrator::TABLE_LOGS_404));
         $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
         $overflow = $total - $maxRows;
         if ($overflow <= 0) {
@@ -460,7 +488,8 @@ final class RedirectManager
         }
 
         $oldRows = $db->fetchAll(
-            $db->select('id')
+            $db
+                ->select('id')
                 ->from('table.' . DatabaseMigrator::TABLE_LOGS_404)
                 ->order('last_seen_at', Db::SORT_ASC)
                 ->order('id', Db::SORT_ASC)
@@ -473,10 +502,7 @@ final class RedirectManager
             }
         }
         if ($ids !== []) {
-            $db->query(
-                $db->delete('table.' . DatabaseMigrator::TABLE_LOGS_404)->where('id IN ?', $ids),
-                Db::WRITE
-            );
+            $db->query($db->delete('table.' . DatabaseMigrator::TABLE_LOGS_404)->where('id IN ?', $ids), Db::WRITE);
         }
     }
 
@@ -495,7 +521,8 @@ final class RedirectManager
 
             $hash = self::pathHash('exact', $current);
             $next = $db->fetchRow(
-                $db->select('source_path', 'target_url', 'status_code')
+                $db
+                    ->select('source_path', 'target_url', 'status_code')
                     ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
                     ->where('enabled = ? AND match_type = ? AND path_hash = ?', 1, 'exact', $hash)
                     ->limit(1)
@@ -520,7 +547,11 @@ final class RedirectManager
     private static function isNoisyAssetPath(string $path): bool
     {
         $lower = strtolower($path);
-        if (strpos($lower, '/wp-admin') === 0 || strpos($lower, '/wp-login') === 0 || strpos($lower, '/.well-known/') === 0) {
+        if (
+            strpos($lower, '/wp-admin') === 0
+            || strpos($lower, '/wp-login') === 0
+            || strpos($lower, '/.well-known/') === 0
+        ) {
             return true;
         }
         $ext = strtolower((string) pathinfo($lower, PATHINFO_EXTENSION));

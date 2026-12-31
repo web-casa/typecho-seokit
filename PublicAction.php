@@ -184,8 +184,13 @@ final class PublicAction extends Widget implements ActionInterface
     /**
      * @param array<int, string> $extraHeaders
      */
-    private function emit(int $status, string $contentType, string $body, array $extraHeaders = [], bool $enableEtag = false): void
-    {
+    private function emit(
+        int $status,
+        string $contentType,
+        string $body,
+        array $extraHeaders = [],
+        bool $enableEtag = false
+    ): void {
         if ($status === 200 && $enableEtag) {
             $etag = PublicCache::computeEtag($body);
             $extraHeaders[] = 'ETag: ' . $etag;
@@ -217,6 +222,7 @@ final class PublicAction extends Widget implements ActionInterface
                 @ob_clean();
             }
             if (!headers_sent()) {
+                @header_remove('Pragma');
                 header('Content-Type: ' . $contentType . '; charset=UTF-8', true);
                 foreach ($extraHeaders as $h) {
                     header($h, true);

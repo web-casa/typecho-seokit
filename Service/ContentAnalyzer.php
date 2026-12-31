@@ -15,18 +15,63 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 final class ContentAnalyzer
 {
     private const TRANSITION_WORDS_ZH = [
-        '因此', '所以', '然而', '但是', '此外', '另外', '而且', '同时',
-        '例如', '比如', '譬如', '换言之', '也就是说', '具体来说',
-        '综上所述', '总之', '总结', '首先', '其次', '最后', '第一', '第二',
-        '相比之下', '相反', '尽管', '虽然', '因为', '由于', '从而', '进而',
-        '值得注意的是', '事实上', '实际上', '尤其是', '特别是'
+        '因此',
+        '所以',
+        '然而',
+        '但是',
+        '此外',
+        '另外',
+        '而且',
+        '同时',
+        '例如',
+        '比如',
+        '譬如',
+        '换言之',
+        '也就是说',
+        '具体来说',
+        '综上所述',
+        '总之',
+        '总结',
+        '首先',
+        '其次',
+        '最后',
+        '第一',
+        '第二',
+        '相比之下',
+        '相反',
+        '尽管',
+        '虽然',
+        '因为',
+        '由于',
+        '从而',
+        '进而',
+        '值得注意的是',
+        '事实上',
+        '实际上',
+        '尤其是',
+        '特别是'
     ];
 
     private const TRANSITION_WORDS_EN = [
-        'however', 'therefore', 'moreover', 'furthermore', 'additionally',
-        'for example', 'for instance', 'in contrast', 'consequently',
-        'meanwhile', 'otherwise', 'specifically', 'finally', 'firstly',
-        'secondly', 'because', 'although', 'instead', 'similarly'
+        'however',
+        'therefore',
+        'moreover',
+        'furthermore',
+        'additionally',
+        'for example',
+        'for instance',
+        'in contrast',
+        'consequently',
+        'meanwhile',
+        'otherwise',
+        'specifically',
+        'finally',
+        'firstly',
+        'secondly',
+        'because',
+        'although',
+        'instead',
+        'similarly'
     ];
 
     /**
@@ -60,7 +105,12 @@ final class ContentAnalyzer
 
         // 1. Focus keyword presence
         if ($focusKw === '') {
-            $seoChecks[] = self::check('focus_kw', 'warn', '未设置焦点关键词', '填写 1 个核心焦点关键词以开启完整关键词覆盖检查。');
+            $seoChecks[] = self::check(
+                'focus_kw',
+                'warn',
+                '未设置焦点关键词',
+                '填写 1 个核心焦点关键词以开启完整关键词覆盖检查。'
+            );
         } elseif (TextHelper::strlen($focusKw) > 40) {
             $seoChecks[] = self::check('focus_kw', 'warn', '焦点关键词偏长', '建议精简为 2-12 个字的核心主题词。');
         } else {
@@ -70,7 +120,12 @@ final class ContentAnalyzer
         // 2. Focus keyword uniqueness (cannibalization)
         if ($focusKw !== '') {
             if ($kwConflicts > 0) {
-                $seoChecks[] = self::check('kw_unique', 'bad', '存在关键词蚕食风险', sprintf('站内已有 %d 篇其他公开内容使用相同的焦点关键词。', $kwConflicts));
+                $seoChecks[] = self::check(
+                    'kw_unique',
+                    'bad',
+                    '存在关键词蚕食风险',
+                    sprintf('站内已有 %d 篇其他公开内容使用相同的焦点关键词。', $kwConflicts)
+                );
             } else {
                 $seoChecks[] = self::check('kw_unique', 'good', '焦点关键词站内唯一', '未发现其他文章争抢相同焦点词。');
             }
@@ -81,11 +136,26 @@ final class ContentAnalyzer
         if ($effectiveTitle === '') {
             $seoChecks[] = self::check('title_len', 'bad', '缺少 SEO 标题', '请填写文章标题或自定义 SEO 标题。');
         } elseif ($titlePx < 220) {
-            $seoChecks[] = self::check('title_len', 'warn', '标题宽度偏短', sprintf('当前估算宽度约 %dpx（推荐 280-580px）。', $titlePx));
+            $seoChecks[] = self::check(
+                'title_len',
+                'warn',
+                '标题宽度偏短',
+                sprintf('当前估算宽度约 %dpx（推荐 280-580px）。', $titlePx)
+            );
         } elseif ($titlePx > 600) {
-            $seoChecks[] = self::check('title_len', 'warn', '标题可能被搜索结果截断', sprintf('当前估算宽度约 %dpx（桌面端建议 ≤ 600px）。', $titlePx));
+            $seoChecks[] = self::check(
+                'title_len',
+                'warn',
+                '标题可能被搜索结果截断',
+                sprintf('当前估算宽度约 %dpx（桌面端建议 ≤ 600px）。', $titlePx)
+            );
         } else {
-            $seoChecks[] = self::check('title_len', 'good', '标题宽度理想', sprintf('当前估算宽度约 %dpx，完整展示于 SERP。', $titlePx));
+            $seoChecks[] = self::check(
+                'title_len',
+                'good',
+                '标题宽度理想',
+                sprintf('当前估算宽度约 %dpx，完整展示于 SERP。', $titlePx)
+            );
         }
 
         if ($focusKw !== '') {
@@ -101,11 +171,26 @@ final class ContentAnalyzer
         // 4. Meta description length & keyword
         $descPx = TextHelper::estimateSerpPixelWidth($seoDesc, false);
         if ($seoDesc === '') {
-            $seoChecks[] = self::check('desc_len', 'warn', '未填写 Meta 描述', '留空将自动截取正文摘要；手写摘要通常能带来更高点击率。');
+            $seoChecks[] = self::check(
+                'desc_len',
+                'warn',
+                '未填写 Meta 描述',
+                '留空将自动截取正文摘要；手写摘要通常能带来更高点击率。'
+            );
         } elseif ($descPx < 360) {
-            $seoChecks[] = self::check('desc_len', 'warn', 'Meta 描述偏短', sprintf('当前估算约 %dpx（建议 520-920px）。', $descPx));
+            $seoChecks[] = self::check(
+                'desc_len',
+                'warn',
+                'Meta 描述偏短',
+                sprintf('当前估算约 %dpx（建议 520-920px）。', $descPx)
+            );
         } elseif ($descPx > 960) {
-            $seoChecks[] = self::check('desc_len', 'warn', 'Meta 描述可能被截断', sprintf('当前估算约 %dpx（桌面端建议 ≤ 960px）。', $descPx));
+            $seoChecks[] = self::check(
+                'desc_len',
+                'warn',
+                'Meta 描述可能被截断',
+                sprintf('当前估算约 %dpx（桌面端建议 ≤ 960px）。', $descPx)
+            );
         } else {
             $seoChecks[] = self::check('desc_len', 'good', 'Meta 描述长度理想', sprintf('当前估算约 %dpx。', $descPx));
         }
@@ -123,9 +208,24 @@ final class ContentAnalyzer
         // 5. Content length (stricter for cornerstone articles; thin-content guardrail)
         $minWords = $isCornerstone ? 800 : 350;
         if ($wordCount < 150) {
-            $seoChecks[] = self::check('word_count', 'bad', '正文内容过短（薄内容风险）', sprintf('当前约 %d 字/词，低质量短页易陷入“已抓取未编入索引”。', $wordCount));
+            $seoChecks[] = self::check(
+                'word_count',
+                'bad',
+                '正文内容过短（薄内容风险）',
+                sprintf('当前约 %d 字/词，低质量短页易陷入“已抓取未编入索引”。', $wordCount)
+            );
         } elseif ($wordCount < $minWords) {
-            $seoChecks[] = self::check('word_count', 'warn', '正文偏短', sprintf('当前约 %d 字/词（%s建议 ≥ %d 字/词）。', $wordCount, $isCornerstone ? '基石文章' : '常规文章', $minWords));
+            $seoChecks[] = self::check(
+                'word_count',
+                'warn',
+                '正文偏短',
+                sprintf(
+                    '当前约 %d 字/词（%s建议 ≥ %d 字/词）。',
+                    $wordCount,
+                    $isCornerstone ? '基石文章' : '常规文章',
+                    $minWords
+                )
+            );
         } else {
             $seoChecks[] = self::check('word_count', 'good', '正文篇幅充足', sprintf('当前约 %d 字/词。', $wordCount));
         }
@@ -147,11 +247,26 @@ final class ContentAnalyzer
             if ($kwHits === 0) {
                 $seoChecks[] = self::check('kw_density', 'bad', '正文未出现焦点词', '正文出现 0 次。');
             } elseif ($density < 0.4) {
-                $seoChecks[] = self::check('kw_density', 'warn', '关键词密度偏低', sprintf('出现 %d 次（约 %.2f%%），建议保持在 0.5%%-3.0%%。', $kwHits, $density));
+                $seoChecks[] = self::check(
+                    'kw_density',
+                    'warn',
+                    '关键词密度偏低',
+                    sprintf('出现 %d 次（约 %.2f%%），建议保持在 0.5%%-3.0%%。', $kwHits, $density)
+                );
             } elseif ($density > 3.5) {
-                $seoChecks[] = self::check('kw_density', 'warn', '关键词密度偏高（警惕堆砌）', sprintf('出现 %d 次（约 %.2f%%），建议适当使用同义表达。', $kwHits, $density));
+                $seoChecks[] = self::check(
+                    'kw_density',
+                    'warn',
+                    '关键词密度偏高（警惕堆砌）',
+                    sprintf('出现 %d 次（约 %.2f%%），建议适当使用同义表达。', $kwHits, $density)
+                );
             } else {
-                $seoChecks[] = self::check('kw_density', 'good', '关键词密度合理', sprintf('出现 %d 次（约 %.2f%%）。', $kwHits, $density));
+                $seoChecks[] = self::check(
+                    'kw_density',
+                    'good',
+                    '关键词密度合理',
+                    sprintf('出现 %d 次（约 %.2f%%）。', $kwHits, $density)
+                );
             }
 
             if ($slug !== '') {
@@ -175,12 +290,27 @@ final class ContentAnalyzer
                 }
             }
             if ($missingAlt > 0) {
-                $seoChecks[] = self::check('img_alt', 'warn', '部分图片缺少 Alt 文本', sprintf('共 %d 张图片，其中 %d 张未填写替代文本。', count($images), $missingAlt));
+                $seoChecks[] = self::check(
+                    'img_alt',
+                    'warn',
+                    '部分图片缺少 Alt 文本',
+                    sprintf('共 %d 张图片，其中 %d 张未填写替代文本。', count($images), $missingAlt)
+                );
             } else {
-                $seoChecks[] = self::check('img_alt', 'good', '所有图片均含 Alt 文本', sprintf('共检测 %d 张图片。', count($images)));
+                $seoChecks[] = self::check(
+                    'img_alt',
+                    'good',
+                    '所有图片均含 Alt 文本',
+                    sprintf('共检测 %d 张图片。', count($images))
+                );
             }
         } else {
-            $seoChecks[] = self::check('img_alt', 'warn', '正文暂无配图', '添加说明性截图或图表有助于多模态呈现与阅读体验。');
+            $seoChecks[] = self::check(
+                'img_alt',
+                'warn',
+                '正文暂无配图',
+                '添加说明性截图或图表有助于多模态呈现与阅读体验。'
+            );
         }
 
         // 8. Internal & external links
@@ -189,13 +319,17 @@ final class ContentAnalyzer
             'internal_links',
             $linkStats['internal'] > 0 ? 'good' : 'warn',
             $linkStats['internal'] > 0 ? '包含站内链接' : '缺少站内链接',
-            $linkStats['internal'] > 0 ? sprintf('检测约 %d 条站内链接。', $linkStats['internal']) : '建议链接到相关文章以强化主题集群与权重传递。'
+            $linkStats['internal'] > 0
+                ? sprintf('检测约 %d 条站内链接。', $linkStats['internal'])
+                : '建议链接到相关文章以强化主题集群与权重传递。'
         );
         $seoChecks[] = self::check(
             'external_links',
             $linkStats['external'] > 0 ? 'good' : 'warn',
             $linkStats['external'] > 0 ? '包含外部权威引用' : '缺少外部来源引用',
-            $linkStats['external'] > 0 ? sprintf('检测约 %d 条外部链接。', $linkStats['external']) : '引用官方文档或一手研究可增强 E-E-A-T 与可信度。'
+            $linkStats['external'] > 0
+                ? sprintf('检测约 %d 条外部链接。', $linkStats['external'])
+                : '引用官方文档或一手研究可增强 E-E-A-T 与可信度。'
         );
 
         // === Readability & GEO Citability Checks ===
@@ -209,11 +343,26 @@ final class ContentAnalyzer
         $headingsCount = is_int($headingsCount) ? $headingsCount : 0;
 
         if ($wordCount >= 350 && $headingsCount === 0) {
-            $readChecks[] = self::check('subheadings', 'bad', '缺少二级/三级小标题', '长文缺少 H2/H3 层级拆解，不利于扫读与 AI 提取答案块。');
+            $readChecks[] = self::check(
+                'subheadings',
+                'bad',
+                '缺少二级/三级小标题',
+                '长文缺少 H2/H3 层级拆解，不利于扫读与 AI 提取答案块。'
+            );
         } elseif ($wordCount >= 600 && ($wordCount / max(1, $headingsCount)) > 450) {
-            $readChecks[] = self::check('subheadings', 'warn', '小标题分布偏稀', sprintf('共 %d 个 H2-H4 小标题，建议每 300-400 字设置一个层级锚点。', $headingsCount));
+            $readChecks[] = self::check(
+                'subheadings',
+                'warn',
+                '小标题分布偏稀',
+                sprintf('共 %d 个 H2-H4 小标题，建议每 300-400 字设置一个层级锚点。', $headingsCount)
+            );
         } else {
-            $readChecks[] = self::check('subheadings', 'good', '标题层级结构清晰', sprintf('检测到 %d 个 H2-H4 小标题。', $headingsCount));
+            $readChecks[] = self::check(
+                'subheadings',
+                'good',
+                '标题层级结构清晰',
+                sprintf('检测到 %d 个 H2-H4 小标题。', $headingsCount)
+            );
         }
 
         // Paragraph wall-of-text check
@@ -225,7 +374,12 @@ final class ContentAnalyzer
             }
         }
         if ($longParas > 0) {
-            $readChecks[] = self::check('para_len', 'warn', '存在过长段落', sprintf('有 %d 个段落超过 160 字/词，建议拆分为 2-4 句的短段落。', $longParas));
+            $readChecks[] = self::check(
+                'para_len',
+                'warn',
+                '存在过长段落',
+                sprintf('有 %d 个段落超过 160 字/词，建议拆分为 2-4 句的短段落。', $longParas)
+            );
         } elseif ($paragraphs !== []) {
             $readChecks[] = self::check('para_len', 'good', '段落长度舒适', '未检测到压抑的长文字墙。');
         }
@@ -240,9 +394,19 @@ final class ContentAnalyzer
         }
         $sentRatio = $sentences !== [] ? ($longSentences / count($sentences)) * 100.0 : 0.0;
         if (count($sentences) >= 3 && $sentRatio > 25.0) {
-            $readChecks[] = self::check('sent_len', 'warn', '超长句比例偏高', sprintf('约 %.0f%% 的句子超过 55 字/词，建议拆短提升可读性。', $sentRatio));
+            $readChecks[] = self::check(
+                'sent_len',
+                'warn',
+                '超长句比例偏高',
+                sprintf('约 %.0f%% 的句子超过 55 字/词，建议拆短提升可读性。', $sentRatio)
+            );
         } elseif ($sentences !== []) {
-            $readChecks[] = self::check('sent_len', 'good', '句子长短适中', sprintf('长句占比约 %.0f%%（≤ 25%%）。', $sentRatio));
+            $readChecks[] = self::check(
+                'sent_len',
+                'good',
+                '句子长短适中',
+                sprintf('长句占比约 %.0f%%（≤ 25%%）。', $sentRatio)
+            );
         }
 
         // Transition words ratio
@@ -254,28 +418,51 @@ final class ContentAnalyzer
         }
         $transRatio = $sentences !== [] ? ($transitionHits / count($sentences)) * 100.0 : 0.0;
         if (count($sentences) >= 4 && $transRatio < 15.0) {
-            $readChecks[] = self::check('transitions', 'warn', '逻辑过渡词偏少', sprintf('约 %.0f%% 句子含逻辑衔接词（如“因此/此外/例如”），建议增强行文连贯性。', $transRatio));
+            $readChecks[] = self::check(
+                'transitions',
+                'warn',
+                '逻辑过渡词偏少',
+                sprintf('约 %.0f%% 句子含逻辑衔接词（如“因此/此外/例如”），建议增强行文连贯性。', $transRatio)
+            );
         } elseif (count($sentences) >= 4) {
-            $readChecks[] = self::check('transitions', 'good', '逻辑连接自然', sprintf('约 %.0f%% 的句子包含过渡连接词。', $transRatio));
+            $readChecks[] = self::check(
+                'transitions',
+                'good',
+                '逻辑连接自然',
+                sprintf('约 %.0f%% 的句子包含过渡连接词。', $transRatio)
+            );
         }
 
         // GEO: Front-loaded direct answer check (first ~160 chars)
         $firstPara = $paragraphs[0] ?? '';
         $firstParaUnits = TextHelper::countContentUnits($firstPara);
         if ($firstParaUnits >= 30 && $firstParaUnits <= 170) {
-            $readChecks[] = self::check('geo_lead', 'good', 'GEO：开篇信息密度良好', '首段长度适中，适合作为 AI 搜索摘要或独立引用块。');
+            $readChecks[] = self::check(
+                'geo_lead',
+                'good',
+                'GEO：开篇信息密度良好',
+                '首段长度适中，适合作为 AI 搜索摘要或独立引用块。'
+            );
         } else {
-            $readChecks[] = self::check('geo_lead', 'warn', 'GEO：建议优化首段直答', '页面前 30% 区域贡献高比例 AI 引用，建议开篇 40-150 字直接给出核心结论或定义。');
+            $readChecks[] = self::check(
+                'geo_lead',
+                'warn',
+                'GEO：建议优化首段直答',
+                '页面前 30% 区域贡献高比例 AI 引用，建议开篇 40-150 字直接给出核心结论或定义。'
+            );
         }
 
         // GEO: Structured formatting (lists or tables)
-        $hasListOrTable = preg_match('/^(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|[ \t]*\|.+\|)/mu', $bodyNoCode) === 1
+        $hasListOrTable =
+            preg_match('/^(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|[ \t]*\|.+\|)/mu', $bodyNoCode) === 1
             || preg_match('/<(?:ul|ol|table)\b/i', $bodyNoCode) === 1;
         $readChecks[] = self::check(
             'geo_struct',
             $hasListOrTable ? 'good' : 'warn',
             $hasListOrTable ? 'GEO：包含列表或对比表格' : 'GEO：缺少列表或对比表格',
-            $hasListOrTable ? '结构化步骤与表格更易于搜索引擎和回答引擎提取要点。' : '建议用有序/无序列表或 Markdown 表格呈现对比与步骤。'
+            $hasListOrTable
+                ? '结构化步骤与表格更易于搜索引擎和回答引擎提取要点。'
+                : '建议用有序/无序列表或 Markdown 表格呈现对比与步骤。'
         );
 
         return [
@@ -345,8 +532,10 @@ final class ContentAnalyzer
         }
         if (preg_match_all('/<img\b([^>]*)>/i', $raw, $html) > 0) {
             foreach ($html[1] as $attrs) {
-                if (preg_match('/\balt\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', (string) $attrs, $am) === 1) {
-                    $alts[] = $am[1] !== '' ? $am[1] : ($am[2] ?? '');
+                if (preg_match('/\balt\s*=\s*"([^"]*)"/i', (string) $attrs, $am) === 1) {
+                    $alts[] = $am[1];
+                } elseif (preg_match("/\balt\s*=\s*'([^']*)'/i", (string) $attrs, $am) === 1) {
+                    $alts[] = $am[1];
                 } else {
                     $alts[] = '';
                 }

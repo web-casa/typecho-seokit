@@ -7,6 +7,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 use Typecho\Db;
 use Typecho\Widget\Helper\PageNavigator\Box;
 use TypechoPlugin\SEOKit\Service\BackupRestoreService;
+use TypechoPlugin\SEOKit\Service\EcosystemBridge;
 use TypechoPlugin\SEOKit\Service\ConfigManager;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
 use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
@@ -45,7 +46,11 @@ if (!in_array($activeTab, $validTabs, true)) {
 $pageSize = 20;
 $page = max(1, (int) ($request->get('page') ?? 1));
 $query = TextHelper::trim((string) ($request->get('q') ?? ''));
-$panelBase = rtrim((string) $options->adminUrl, '/') . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php');
+$adminBaseUrl = rtrim((string) $options->adminUrl, '/');
+$panelBase = $adminBaseUrl . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php');
+$cacheKitActive = SynergyDetector::isPluginActive(SynergyDetector::CACHE_KIT, $options);
+$speedKitActive = SynergyDetector::isPluginActive(SynergyDetector::SPEED_KIT, $options);
+$securityKitActive = SynergyDetector::isPluginActive(SynergyDetector::SECURITY_KIT, $options);
 $cssMtime = @filemtime(__DIR__ . '/assets/admin.css');
 $cssVer = is_int($cssMtime) ? (string) $cssMtime : ConfigManager::VERSION;
 $cssUrl = rtrim((string) $options->pluginUrl, '/') . '/SEOKit/assets/admin.css?v=' . rawurlencode($cssVer);
@@ -83,6 +88,15 @@ include 'menu.php';
                     <li<?php echo $activeTab === 'tools' ? ' class="current"' : ''; ?>><a href="<?php echo TextHelper::escHtml($panelBase . '&tab=tools'); ?>">工具与备份</a></li>
                     <?php if ($isAdmin): ?>
                         <li><a href="<?php $options->adminUrl('options-plugin.php?config=SEOKit'); ?>">全局设置 ↗</a></li>
+                        <?php if ($cacheKitActive): ?>
+                            <li><a href="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php?panel=' . rawurlencode('CacheKit/panel/console.php')); ?>">CacheKit 控制台 ↗</a></li>
+                        <?php endif; ?>
+                        <?php if ($speedKitActive): ?>
+                            <li><a href="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php?panel=' . rawurlencode('SpeedKit/panel/console.php')); ?>">SpeedKit 加速中心 ↗</a></li>
+                        <?php endif; ?>
+                        <?php if ($securityKitActive): ?>
+                            <li><a href="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php?panel=' . rawurlencode('SecurityKit/panel/console.php')); ?>">SecurityKit 安全中心 ↗</a></li>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </ul>
 
@@ -166,13 +180,36 @@ include 'menu.php';
                     </div>
 
                     <div class="seokit-card-box">
-                        <h3>环境与 SitemapExpert 协同状态</h3>
+                        <h3>环境与生态插件协同状态</h3>
                         <p>
                             当前主题：<strong><?php echo TextHelper::escHtml((string) $synergy['themeName']); ?></strong>
                             （<code>$this->header()</code> 调用：<?php echo $synergy['themeHeaderOk'] ? '✅ 正常' : '⚠️ 未检测到，依赖智能接管模式兜底'; ?>）
                             · 伪静态：<?php echo $synergy['rewriteOn'] ? '✅ 已开启' : '⚠️ 未开启'; ?>
                             · HTTPS：<?php echo $synergy['isHttps'] ? '✅ 已启用' : '⚠️ 未启用'; ?>
                         </p>
+                        <?php if (!empty($synergy['ecosystem']) && is_array($synergy['ecosystem'])): ?>
+                            <table class="seokit-synergy-table" style="margin-bottom:12px;">
+                                <thead><tr><th>生态插件</th><th>协同状态</th><th>控制台</th></tr></thead>
+                                <tbody>
+                                <?php foreach ($synergy['ecosystem'] as $eco):
+                                    $ecoPanel = (string) ($eco['panel'] ?? '');
+                                    $ecoActive = !empty($eco['active']);
+                                    ?>
+                                    <tr>
+                                        <td><strong><?php echo TextHelper::escHtml((string) $eco['label']); ?></strong></td>
+                                        <td><?php echo TextHelper::escHtml((string) $eco['detail']); ?></td>
+                                        <td>
+                                            <?php if ($isAdmin && $ecoActive && $ecoPanel !== ''): ?>
+                                                <a class="btn btn-xs" href="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php?panel=' . rawurlencode($ecoPanel)); ?>">打开控制台 ↗</a>
+                                            <?php else: ?>
+                                                <span class="seokit-field-note">—</span>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        <?php endif; ?>
                         <?php if ((int) $config['enableFallbackSitemap'] === 1 && $overview['totalPublic'] > 2000): ?>
                             <div class="seokit-notice-banner" style="margin:0 0 12px;">
                                 检测到本站公开内容超过 2,000 篇：SEOKit 兜底 Sitemap 已自动启用 <code>&lt;sitemapindex&gt;</code> 分页；建议安装并启用专业兄弟插件 <strong>SitemapExpert</strong> 以获得静态同步与图片 Sitemap 能力。
@@ -752,6 +789,7 @@ include 'menu.php';
                     <?php
                     $snap = BackupRestoreService::getUndoSnapshotInfo();
                     $cacheStatus = PublicCache::getStatus();
+                    $ckStatus = EcosystemBridge::cacheKitStatus();
                     $diagLogs = DiagnosticLogger::all();
                     ?>
                     <div class="seokit-card-box">
@@ -818,7 +856,7 @@ include 'menu.php';
                             <div class="seokit-label-row" style="margin-bottom:8px;">
                                 <h3 style="margin:0;">公开接口缓存与脱敏诊断日志</h3>
                                 <form method="post" action="<?php echo TextHelper::escHtml($security->getIndex('/action/seokit-admin?do=clear_cache')); ?>" style="display:inline;">
-                                    <button type="submit" class="btn btn-s">清空缓存（v<?php echo (int) $cacheStatus['version']; ?> · <?php echo (int) $cacheStatus['files']; ?> 个文件）</button>
+                                    <button type="submit" class="btn btn-s">清空缓存（v<?php echo (int) $cacheStatus['version']; ?> · <?php echo (int) $cacheStatus['files']; ?> 个文件<?php echo $ckStatus['available'] ? ' · CacheKit: ' . TextHelper::escHtml(strtoupper($ckStatus['driver'])) : ''; ?>）</button>
                                 </form>
                             </div>
                             <div class="seokit-label-row" style="margin-bottom:8px;">

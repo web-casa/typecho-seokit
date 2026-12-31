@@ -47,7 +47,8 @@ final class LlmsTxtGenerator
 
         // Fetch published public pages and posts first so metadata/fields load in batched IN queries (no N+1).
         $pages = $db->fetchAll(
-            $db->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type = ? AND status = ?', 'page', 'publish')
                 ->where('created <= ?', $now)
@@ -56,7 +57,8 @@ final class LlmsTxtGenerator
                 ->limit(20)
         );
         $posts = $db->fetchAll(
-            $db->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
+            $db
+                ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
                 ->from('table.contents')
                 ->where('type = ? AND status = ?', 'post', 'publish')
                 ->where('created <= ?', $now)
@@ -86,7 +88,13 @@ final class LlmsTxtGenerator
                 continue;
             }
             $desc = self::entryDescription($meta, (string) ($page['text'] ?? ''));
-            $pageEntries[] = '- [' . self::escapeMdLabel((string) $page['title']) . '](' . $url . ')' . ($desc !== '' ? ': ' . $desc : '');
+            $pageEntries[] =
+                '- ['
+                . self::escapeMdLabel((string) $page['title'])
+                . ']('
+                . $url
+                . ')'
+                . ($desc !== '' ? ': ' . $desc : '');
         }
         if ($pageEntries !== []) {
             $lines[] = '## Pages';
@@ -111,7 +119,13 @@ final class LlmsTxtGenerator
                 continue;
             }
             $desc = self::entryDescription($meta, (string) ($post['text'] ?? ''));
-            $line = '- [' . self::escapeMdLabel((string) $post['title']) . '](' . $url . ')' . ($desc !== '' ? ': ' . $desc : '');
+            $line =
+                '- ['
+                . self::escapeMdLabel((string) $post['title'])
+                . ']('
+                . $url
+                . ')'
+                . ($desc !== '' ? ': ' . $desc : '');
             if ((int) ($meta['is_cornerstone'] ?? 0) === 1 && count($cornerstoneEntries) < 15) {
                 $cornerstoneEntries[] = $line;
             } elseif (count($recentEntries) < 15) {
@@ -178,7 +192,19 @@ final class LlmsTxtGenerator
         $now = $now ?? time();
 
         $row = $db->fetchRow(
-            $db->select('c.cid', 'c.title', 'c.slug', 'c.created', 'c.modified', 'c.text', 'c.type', 'c.status', 'c.password', 'u.screenName AS author_name')
+            $db
+                ->select(
+                    'c.cid',
+                    'c.title',
+                    'c.slug',
+                    'c.created',
+                    'c.modified',
+                    'c.text',
+                    'c.type',
+                    'c.status',
+                    'c.password',
+                    'u.screenName AS author_name'
+                )
                 ->from('table.contents AS c')
                 ->join('table.users AS u', 'u.uid = c.authorId', Db::LEFT_JOIN)
                 ->where('c.cid = ?', $cid)
@@ -198,7 +224,8 @@ final class LlmsTxtGenerator
 
         $resolver = new TrustedUrlResolver($db, $options);
         $relRows = $db->fetchAll(
-            $db->select('r.mid')
+            $db
+                ->select('r.mid')
                 ->from('table.relationships AS r')
                 ->join('table.metas AS m', 'm.mid = r.mid')
                 ->where('r.cid = ? AND m.type = ?', $cid, 'category')
@@ -211,7 +238,7 @@ final class LlmsTxtGenerator
         }
 
         $selfUrl = $resolver->contentUrl($row, $mids) ?? '';
-        $objectType = ((string) $row['type']) === 'page' ? 'page' : 'post';
+        $objectType = (string) $row['type'] === 'page' ? 'page' : 'post';
         $meta = MetaRepository::find($db, $objectType, $cid) ?? MetaRepository::emptyMeta($objectType, $cid);
         $fields = MetaRepository::loadContentFields($db, $cid);
 
@@ -271,7 +298,8 @@ final class LlmsTxtGenerator
     private static function fetchCategoryMidsMap(Db $db): array
     {
         $rows = $db->fetchAll(
-            $db->select('r.cid', 'r.mid')
+            $db
+                ->select('r.cid', 'r.mid')
                 ->from('table.relationships AS r')
                 ->join('table.metas AS m', 'm.mid = r.mid')
                 ->where('m.type = ?', 'category')
@@ -299,7 +327,8 @@ final class LlmsTxtGenerator
         try {
             foreach (array_chunk(array_values(array_unique($cids)), 500) as $chunk) {
                 $rows = $db->fetchAll(
-                    $db->select()
+                    $db
+                        ->select()
                         ->from('table.' . DatabaseMigrator::TABLE_META)
                         ->where('object_type IN ?', ['post', 'page'])
                         ->where('object_id IN ?', $chunk)

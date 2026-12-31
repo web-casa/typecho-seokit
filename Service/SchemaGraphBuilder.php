@@ -171,9 +171,19 @@ final class SchemaGraphBuilder
         $pageType = 'WebPage';
         if ($archiveType === 'search') {
             $pageType = 'SearchResultsPage';
-        } elseif ($archiveType === 'category' || $archiveType === 'tag' || $archiveType === 'author' || $archiveType === 'date') {
+        } elseif (
+            $archiveType === 'category'
+            || $archiveType === 'tag'
+            || $archiveType === 'author'
+            || $archiveType === 'date'
+        ) {
             $pageType = 'CollectionPage';
-        } elseif ($archiveType === 'page' && isset(self::PAGE_SCHEMA_TYPES[$customSchema]) && $customSchema !== '' && $customSchema !== 'none') {
+        } elseif (
+            $archiveType === 'page'
+            && isset(self::PAGE_SCHEMA_TYPES[$customSchema])
+            && $customSchema !== ''
+            && $customSchema !== 'none'
+        ) {
             $pageType = $customSchema;
         } elseif ($archiveType === 'post' && $customSchema === 'QAPage') {
             $pageType = 'QAPage';
@@ -218,7 +228,11 @@ final class SchemaGraphBuilder
         // 5. Article / BlogPosting / TechArticle / NewsArticle / SoftwareApplication for single posts
         if ($archiveType === 'post' && $pageType !== 'QAPage') {
             $articleType = 'BlogPosting';
-            if (in_array($customSchema, ['Article', 'BlogPosting', 'TechArticle', 'NewsArticle', 'SoftwareApplication'], true)) {
+            if (in_array(
+                $customSchema,
+                ['Article', 'BlogPosting', 'TechArticle', 'NewsArticle', 'SoftwareApplication'],
+                true
+            )) {
                 $articleType = $customSchema;
             }
 

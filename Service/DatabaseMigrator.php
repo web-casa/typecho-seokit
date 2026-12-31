@@ -391,7 +391,12 @@ final class DatabaseMigrator
         try {
             $db = $db ?? Db::get();
             foreach (self::ALL_TABLES as $name) {
-                $db->fetchRow($db->select('id')->from('table.' . $name)->limit(1));
+                $db->fetchRow(
+                    $db
+                        ->select('id')
+                        ->from('table.' . $name)
+                        ->limit(1)
+                );
             }
 
             return true;
@@ -452,7 +457,8 @@ final class DatabaseMigrator
 
                 return array_map('strval', array_column($rows, 'Field'));
             case 'pgsql':
-                $q = $db->select('column_name')
+                $q = $db
+                    ->select('column_name')
                     ->from('information_schema.columns')
                     ->where('table_schema = current_schema()')
                     ->where('table_name = ?', $table);
