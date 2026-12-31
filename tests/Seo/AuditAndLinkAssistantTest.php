@@ -459,6 +459,68 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         $forced = HealthAuditService::computeOverview($this->db, $options, $now + 5, true, false, 2);
         self::assertFalse($forced['fromCache']);
         self::assertSame($now + 5, $forced['generatedAt']);
+        self::assertTrue($forced['cacheSaved']);
+
+        // When fingerprint changes on a >threshold site, stale-while-revalidate preserves last snapshot.
+        RedirectManager::saveRule($this->db, '/old-cache-link', 'exact', '/archives/' . $c2 . '/', 302);
+        $stale = HealthAuditService::computeOverview($this->db, $options, $now + 5, false, true, 2);
+        self::assertFalse($stale['deferred']);
+        self::assertTrue($stale['stale']);
+        self::assertSame($now + 5, $stale['generatedAt']);
+        self::assertNotEmpty($stale['issues']);
+
+        // In-place table.fields mutation changes audit fingerprint without adding/removing rows.
+        $fpBeforeField = HealthAuditService::buildAuditFingerprint($this->db, $options, $now + 5);
+        $this->db->query(
+            $this->db
+                ->insert('table.fields')
+                ->rows([
+                    'cid' => $c1,
+                    'name' => 'canonical',
+                    'type' => 'str',
+                    'str_value' => 'https://example.org/a',
+                    'int_value' => 0,
+                    'float_value' => 0.0
+                ]),
+            \Typecho\Db::WRITE
+        );
+        $fpAfterFieldInsert = HealthAuditService::buildAuditFingerprint($this->db, $options, $now + 5);
+        self::assertNotSame($fpBeforeField, $fpAfterFieldInsert);
+        $this->db->query(
+            $this->db
+                ->update('table.fields')
+                ->rows(['str_value' => 'https://example.org/longer-path'])
+                ->where('cid = ? AND name = ?', $c1, 'canonical'),
+            \Typecho\Db::WRITE
+        );
+        $fpAfterFieldUpdate = HealthAuditService::buildAuditFingerprint($this->db, $options, $now + 5);
+        self::assertNotSame($fpAfterFieldInsert, $fpAfterFieldUpdate);
+
+        // Scheduled post crossing $now cutoff produces a different fingerprint & accurate count.
+        $cSched = $this->insertContent([
+            'title' => '定时发布文章',
+            'slug' => 'scheduled-audit-post',
+            'text' => str_repeat('未来定时发布的文章用于边界校验。', 10),
+            'status' => 'publish',
+            'created' => $now + 60,
+            'modified' => $now + 60
+        ]);
+        self::assertGreaterThan(0, $cSched);
+        \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
+        $beforePub = HealthAuditService::computeOverview($this->db, $options, $now, false, false, 100);
+        $afterPub = HealthAuditService::computeOverview($this->db, $options, $now + 120, false, false, 100);
+        self::assertSame(3, $beforePub['totalPublic']);
+        self::assertSame(4, $afterPub['totalPublic']);
+        self::assertFalse($afterPub['fromCache']);
+
+        // Cold-start summary with zero seokit_meta rows reports all content as unscored.
+        $this->db->query($this->db->delete('table.' . DatabaseMigrator::TABLE_META), \Typecho\Db::WRITE);
+        \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
+        $coldNoMeta = HealthAuditService::computeOverview($this->db, $options, $now, false, true, 1);
+        self::assertTrue($coldNoMeta['deferred']);
+        self::assertSame(3, $coldNoMeta['totalPublic']);
+        self::assertSame(3, $coldNoMeta['unscored']);
+        self::assertSame(0, $coldNoMeta['good']);
 
         \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
     }

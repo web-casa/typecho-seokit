@@ -37,10 +37,13 @@ final class HealthAuditService
     /** @var int 180 days in seconds for cornerstone freshness warning */
     public const STALE_CORNERSTONE_SECONDS = 15552000;
 
-    public const SCAN_BATCH_SIZE = 100;
+    public const SCAN_BATCH_SIZE = 300;
     public const SNAPSHOT_TTL_SECONDS = 900;
+    public const STALE_SNAPSHOT_TTL_SECONDS = 604800;
     public const COLD_START_DEFER_THRESHOLD = 2000;
-    private const CACHE_NAMESPACE = 'health_audit_v1';
+    private const CACHE_NS_OVERVIEW = 'health_audit_ov_v1';
+    private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v1';
+    private const CACHE_NS_LINKS = 'health_audit_links_v1';
 
     /**
      * @return array{
@@ -56,7 +59,9 @@ final class HealthAuditService
      *   healthScore: int,
      *   generatedAt: int,
      *   fromCache: bool,
+     *   stale: bool,
      *   deferred: bool,
+     *   cacheSaved: bool,
      *   cacheBackend: string,
      *   issues: array<int, array{key: string, label: string, severity: string, count: int, tab: string, desc: string}>,
      *   issueCids: array<string, array<int, int>>
@@ -185,7 +190,9 @@ final class HealthAuditService
             'healthScore' => $dataset['deferred'] ? 0 : $healthScore,
             'generatedAt' => $dataset['generatedAt'],
             'fromCache' => $dataset['fromCache'],
+            'stale' => $dataset['stale'],
             'deferred' => $dataset['deferred'],
+            'cacheSaved' => $dataset['cacheSaved'],
             'cacheBackend' => $cacheStatus['backend'],
             'issues' => $dataset['deferred'] ? [] : $issues,
             'issueCids' => $dataset['issueCids']
@@ -193,19 +200,29 @@ final class HealthAuditService
     }
 
     /**
-     * Build snapshot invalidation fingerprint spanning content, meta, redirects, links,
-     * shared custom fields, config, and explicit PublicCache version bumps.
+     * Build snapshot invalidation fingerprint spanning content (at $now cutoff), meta,
+     * redirects, links, shared custom fields, taxonomy/routes, config, and PublicCache version.
      */
-    public static function buildAuditFingerprint(Db $db, Options $options): string
+    public static function buildAuditFingerprint(Db $db, Options $options, ?int $now = null): string
     {
-        $base = PublicCache::buildFingerprint($db, ConfigManager::load($options), 'health_audit');
+        $cutoff = $now ?? time();
+        $base = PublicCache::buildFingerprint($db, ConfigManager::load($options), 'health_audit', $cutoff);
 
-        $redirSig = '0:0';
+        $redirSig = '0:0:0:0';
         try {
-            $rRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'MAX(id)' => 'max_id'])->from('table.'
-            . DatabaseMigrator::TABLE_REDIRECTS)->where('enabled = ?', 1));
+            $rRow = $db->fetchRow($db->select([
+                'COUNT(*)' => 'cnt',
+                'MAX(id)' => 'max_id',
+                'SUM(status_code)' => 'code_sum',
+                'SUM(LENGTH(target_url))' => 'tgt_len'
+            ])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where('enabled = ?', 1));
             if (is_array($rRow)) {
-                $redirSig = (string) (int) ($rRow['cnt'] ?? 0) . ':' . (string) (int) ($rRow['max_id'] ?? 0);
+                $redirSig = implode(':', [
+                    (string) (int) ($rRow['cnt'] ?? 0),
+                    (string) (int) ($rRow['max_id'] ?? 0),
+                    (string) (int) ($rRow['code_sum'] ?? 0),
+                    (string) (int) ($rRow['tgt_len'] ?? 0)
+                ]);
             }
         } catch (Throwable $e) {
             $redirSig = 'err';
@@ -222,27 +239,60 @@ final class HealthAuditService
             $linkSig = 'err';
         }
 
-        $fieldSig = '0';
+        $fieldSig = '0:0:0';
         try {
-            $fObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.fields')->where('name IN ?', [
+            $fRow = $db->fetchRow($db->select([
+                'COUNT(*)' => 'cnt',
+                'SUM(int_value)' => 'int_sum',
+                'SUM(LENGTH(str_value))' => 'str_len'
+            ])->from('table.fields')->where('name IN ?', [
                 'canonical',
                 'noindex',
                 'robots',
                 'sitemap_exclude',
                 'og_image'
             ]));
-            $fieldSig = is_object($fObj) ? (string) (int) $fObj->cnt : '0';
+            if (is_array($fRow)) {
+                $fieldSig = implode(':', [
+                    (string) (int) ($fRow['cnt'] ?? 0),
+                    (string) (int) ($fRow['int_sum'] ?? 0),
+                    (string) (int) ($fRow['str_len'] ?? 0)
+                ]);
+            }
         } catch (Throwable $e) {
             $fieldSig = 'err';
         }
 
-        return hash('sha256', implode('|', [$base, $redirSig, $linkSig, $fieldSig]));
+        $taxSig = '0:0';
+        try {
+            $mRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'SUM(LENGTH(slug))' => 'slug_len'])->from(
+                'table.metas'
+            )->where('type = ?', 'category'));
+            $relObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.relationships'));
+            $taxSig =
+                (
+                    is_array($mRow)
+                        ? (string) (int) ($mRow['cnt'] ?? 0) . ':' . (string) (int) ($mRow['slug_len'] ?? 0)
+                        : '0:0'
+                )
+                . ':'
+                . (is_object($relObj) ? (string) (int) $relObj->cnt : '0');
+        } catch (Throwable $e) {
+            $taxSig = 'err';
+        }
+
+        $routeHash = md5((string) json_encode([
+            'rewrite' => (int) $options->rewrite,
+            'siteUrl' => is_string($options->siteUrl) ? $options->siteUrl : '',
+            'routingTable' => is_array($options->routingTable) ? $options->routingTable : []
+        ]));
+
+        return hash('sha256', implode('|', [$base, $redirSig, $linkSig, $fieldSig, $taxSig, $routeHash]));
     }
 
     /**
-     * Load cached health audit snapshot or compute it in bounded cursor batches.
-     * When $allowDeferColdStart is true and public content exceeds $deferThreshold
-     * with no valid snapshot cached, returns a fast SQL-aggregated deferred summary.
+     * Load compact cached overview snapshot (without linkIssues payload) or build it in
+     * bounded 300-row cursor batches behind a single-flight lock.
      *
      * @return array{
      *   totalPublic: int,
@@ -252,10 +302,11 @@ final class HealthAuditService
      *   bad: int,
      *   unscored: int,
      *   issueCids: array<string, array<int, int>>,
-     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
      *   generatedAt: int,
      *   fromCache: bool,
-     *   deferred: bool
+     *   stale: bool,
+     *   deferred: bool,
+     *   cacheSaved: bool
      * }
      */
     public static function loadOrBuildDataset(
@@ -266,38 +317,114 @@ final class HealthAuditService
         bool $allowDeferColdStart = false,
         int $deferThreshold = self::COLD_START_DEFER_THRESHOLD
     ): array {
-        $fingerprint = self::buildAuditFingerprint($db, $options);
+        $fingerprint = self::buildAuditFingerprint($db, $options, $now);
 
         if (!$forceRefresh) {
-            $cached = PublicCache::get(self::CACHE_NAMESPACE, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+            $cached = PublicCache::get(self::CACHE_NS_OVERVIEW, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
             if ($cached !== null) {
-                $decoded = self::decodeSnapshot($cached);
+                $decoded = self::decodeOverviewSnapshot($cached);
+                unset($cached);
                 if ($decoded !== null) {
                     $decoded['fromCache'] = true;
+                    $decoded['stale'] = false;
                     $decoded['deferred'] = false;
+                    $decoded['cacheSaved'] = true;
 
                     return $decoded;
                 }
             }
         }
 
+        // Preserve stale-while-revalidate snapshot when content changed/expired on large sites.
         if ($allowDeferColdStart && !$forceRefresh && $deferThreshold >= 0) {
+            $staleRaw = PublicCache::get(self::CACHE_NS_OVERVIEW_LATEST, 'latest', self::STALE_SNAPSHOT_TTL_SECONDS);
+            if ($staleRaw !== null) {
+                $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
+                unset($staleRaw);
+                if ($staleDecoded !== null) {
+                    $staleDecoded['fromCache'] = true;
+                    $staleDecoded['stale'] = true;
+                    $staleDecoded['deferred'] = false;
+                    $staleDecoded['cacheSaved'] = true;
+
+                    return $staleDecoded;
+                }
+            }
             $totalPublic = self::countPublicContents($db, $now);
             if ($totalPublic > $deferThreshold) {
                 return self::buildDeferredSummary($db, $now, $totalPublic);
             }
         }
 
-        $dataset = self::scanPublicDataset($db, $options, $now);
-        $encoded = json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if (is_string($encoded)) {
-            PublicCache::put(self::CACHE_NAMESPACE, $fingerprint, $encoded, self::SNAPSHOT_TTL_SECONDS);
+        $lock = PublicCache::acquireLock('health_audit_scan', !$forceRefresh);
+        if ($lock === false) {
+            $staleRaw = PublicCache::get(self::CACHE_NS_OVERVIEW_LATEST, 'latest', self::STALE_SNAPSHOT_TTL_SECONDS);
+            if ($staleRaw !== null) {
+                $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
+                unset($staleRaw);
+                if ($staleDecoded !== null) {
+                    $staleDecoded['fromCache'] = true;
+                    $staleDecoded['stale'] = true;
+                    $staleDecoded['deferred'] = false;
+                    $staleDecoded['cacheSaved'] = false;
+
+                    return $staleDecoded;
+                }
+            }
         }
 
-        $dataset['fromCache'] = false;
-        $dataset['deferred'] = false;
+        try {
+            // Double-check after acquiring lock to avoid redundant concurrent scans.
+            if (!$forceRefresh) {
+                $afterLock = PublicCache::get(self::CACHE_NS_OVERVIEW, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+                if ($afterLock !== null) {
+                    $decoded = self::decodeOverviewSnapshot($afterLock);
+                    unset($afterLock);
+                    if ($decoded !== null) {
+                        $decoded['fromCache'] = true;
+                        $decoded['stale'] = false;
+                        $decoded['deferred'] = false;
+                        $decoded['cacheSaved'] = true;
 
-        return $dataset;
+                        return $decoded;
+                    }
+                }
+            }
+
+            $scanned = self::scanPublicDataset($db, $options, $now);
+            $linkIssues = $scanned['linkIssues'];
+            unset($scanned['linkIssues']);
+
+            $ovSaved = false;
+            $ovJson = json_encode($scanned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (is_string($ovJson)) {
+                $ovSaved = PublicCache::put(self::CACHE_NS_OVERVIEW, $fingerprint, $ovJson, self::SNAPSHOT_TTL_SECONDS);
+                PublicCache::put(self::CACHE_NS_OVERVIEW_LATEST, 'latest', $ovJson, self::STALE_SNAPSHOT_TTL_SECONDS);
+                unset($ovJson);
+            }
+
+            $linksSaved = false;
+            $linksJson = json_encode($linkIssues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            unset($linkIssues);
+            if (is_string($linksJson)) {
+                $linksSaved = PublicCache::put(
+                    self::CACHE_NS_LINKS,
+                    $fingerprint,
+                    $linksJson,
+                    self::SNAPSHOT_TTL_SECONDS
+                );
+                unset($linksJson);
+            }
+
+            $scanned['fromCache'] = false;
+            $scanned['stale'] = false;
+            $scanned['deferred'] = false;
+            $scanned['cacheSaved'] = $ovSaved && $linksSaved;
+
+            return $scanned;
+        } finally {
+            PublicCache::releaseLock($lock);
+        }
     }
 
     /**
@@ -410,8 +537,33 @@ final class HealthAuditService
         $queryLower = TextHelper::strtolower(TextHelper::trim($query));
 
         $resolver = new TrustedUrlResolver($db, $options);
-        $dataset = self::loadOrBuildDataset($db, $options, $now, false, false);
-        $items = $dataset['linkIssues'];
+        $fingerprint = self::buildAuditFingerprint($db, $options, $now);
+        $rawLinks = PublicCache::get(self::CACHE_NS_LINKS, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+        $items = null;
+        if ($rawLinks !== null) {
+            $decoded = json_decode($rawLinks, true);
+            unset($rawLinks);
+            if (is_array($decoded)) {
+                /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $decoded */
+                $items = $decoded;
+            }
+        }
+        if ($items === null) {
+            self::loadOrBuildDataset($db, $options, $now, false, false);
+            $rawLinks = PublicCache::get(self::CACHE_NS_LINKS, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+            if ($rawLinks !== null) {
+                $decoded = json_decode($rawLinks, true);
+                unset($rawLinks);
+                if (is_array($decoded)) {
+                    /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $decoded */
+                    $items = $decoded;
+                }
+            }
+        }
+        if ($items === null) {
+            $scanned = self::scanPublicDataset($db, $options, $now);
+            $items = $scanned['linkIssues'];
+        }
 
         if ($queryLower !== '') {
             $filtered = [];
@@ -563,9 +715,24 @@ final class HealthAuditService
                 break;
             }
 
-            $postMetas = MetaRepository::findOrSeedManyByIds($db, 'post', $postIds);
-            $pageMetas = MetaRepository::findOrSeedManyByIds($db, 'page', $pageIds);
             $fieldsMap = MetaRepository::loadContentFieldsMap($db, $cids);
+            $postMetas = MetaRepository::findManyByIds($db, 'post', $postIds);
+            foreach ($postIds as $pid) {
+                if (!isset($postMetas[$pid])) {
+                    $postMetas[$pid] = MetaRepository::seedFromLegacyFields($db, 'post', $pid, $fieldsMap[$pid] ?? []);
+                }
+            }
+            $pageMetas = MetaRepository::findManyByIds($db, 'page', $pageIds);
+            foreach ($pageIds as $pgId) {
+                if (!isset($pageMetas[$pgId])) {
+                    $pageMetas[$pgId] = MetaRepository::seedFromLegacyFields(
+                        $db,
+                        'page',
+                        $pgId,
+                        $fieldsMap[$pgId] ?? []
+                    );
+                }
+            }
 
             $catsByCid = [];
             foreach (array_chunk($cids, 500) as $chunk) {
@@ -807,10 +974,11 @@ final class HealthAuditService
      *   bad: int,
      *   unscored: int,
      *   issueCids: array<string, array<int, int>>,
-     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
      *   generatedAt: int,
      *   fromCache: bool,
-     *   deferred: bool
+     *   stale: bool,
+     *   deferred: bool,
+     *   cacheSaved: bool
      * }
      */
     private static function buildDeferredSummary(Db $db, int $now, int $totalPublic): array
@@ -856,14 +1024,17 @@ final class HealthAuditService
             'bad' => $bad,
             'unscored' => $unscored,
             'issueCids' => $emptyIssues,
-            'linkIssues' => [],
             'generatedAt' => 0,
             'fromCache' => false,
-            'deferred' => true
+            'stale' => false,
+            'deferred' => true,
+            'cacheSaved' => false
         ];
     }
 
     /**
+     * Decode compact overview snapshot in-place without duplicating row arrays.
+     *
      * @return array{
      *   totalPublic: int,
      *   indexable: int,
@@ -872,11 +1043,10 @@ final class HealthAuditService
      *   bad: int,
      *   unscored: int,
      *   generatedAt: int,
-     *   issueCids: array<string, array<int, int>>,
-     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>
+     *   issueCids: array<string, array<int, int>>
      * }|null
      */
-    private static function decodeSnapshot(string $json): ?array
+    private static function decodeOverviewSnapshot(string $json): ?array
     {
         $decoded = json_decode($json, true);
         if (
@@ -889,11 +1059,9 @@ final class HealthAuditService
                 $decoded['bad'],
                 $decoded['unscored'],
                 $decoded['generatedAt'],
-                $decoded['issueCids'],
-                $decoded['linkIssues']
+                $decoded['issueCids']
             )
             || !is_array($decoded['issueCids'])
-            || !is_array($decoded['linkIssues'])
         ) {
             return null;
         }
@@ -905,23 +1073,6 @@ final class HealthAuditService
             $issueCids[$ik] = is_array($rawList) ? array_values(array_map('intval', $rawList)) : [];
         }
 
-        /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $linkIssues */
-        $linkIssues = [];
-        foreach ($decoded['linkIssues'] as $item) {
-            if (!is_array($item)) {
-                continue;
-            }
-            $linkIssues[] = [
-                'source_cid' => (int) ($item['source_cid'] ?? 0),
-                'source_title' => (string) ($item['source_title'] ?? ''),
-                'source_type' => (string) ($item['source_type'] ?? 'post'),
-                'target_path' => (string) ($item['target_path'] ?? ''),
-                'anchor' => (string) ($item['anchor'] ?? ''),
-                'status' => (string) ($item['status'] ?? ''),
-                'detail' => (string) ($item['detail'] ?? '')
-            ];
-        }
-
         return [
             'totalPublic' => (int) $decoded['totalPublic'],
             'indexable' => (int) $decoded['indexable'],
@@ -930,8 +1081,7 @@ final class HealthAuditService
             'bad' => (int) $decoded['bad'],
             'unscored' => (int) $decoded['unscored'],
             'generatedAt' => (int) $decoded['generatedAt'],
-            'issueCids' => $issueCids,
-            'linkIssues' => $linkIssues
+            'issueCids' => $issueCids
         ];
     }
 

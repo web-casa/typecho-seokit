@@ -119,9 +119,9 @@ final class PublicCache
      *
      * @param array<string, mixed> $config
      */
-    public static function buildFingerprint(Db $db, array $config, string $extra = ''): string
+    public static function buildFingerprint(Db $db, array $config, string $extra = '', ?int $now = null): string
     {
-        $now = time();
+        $cutoff = $now ?? time();
         $contentSig = '0:0:0';
         try {
             $row = $db->fetchRow(
@@ -130,7 +130,7 @@ final class PublicCache
                     ->from('table.contents')
                     ->where('type IN ?', ['post', 'page'])
                     ->where('status = ?', 'publish')
-                    ->where('created <= ?', $now)
+                    ->where('created <= ?', $cutoff)
                     ->where("(password IS NULL OR password = '')")
             );
             if (is_array($row)) {
@@ -168,7 +168,7 @@ final class PublicCache
     }
 
     /**
-     * Non-blocking read from CacheKit (if available) or protected file cache.
+     * Non-blocking read from CacheKit (if available) with file-cache fallback for oversized objects.
      */
     public static function get(string $namespace, string $fingerprint, int $ttlSeconds): ?string
     {
@@ -181,8 +181,9 @@ final class PublicCache
         if (EcosystemBridge::isCacheKitAvailable()) {
             $ckHit = false;
             $ckVal = EcosystemBridge::cacheGet($ckKey, $ckHit);
-
-            return $ckHit === true && $ckVal !== null ? $ckVal : null;
+            if ($ckHit === true && $ckVal !== null) {
+                return $ckVal;
+            }
         }
 
         $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
@@ -191,30 +192,78 @@ final class PublicCache
     }
 
     /**
-     * Write payload into CacheKit (if available) or protected file cache atomically.
+     * Write payload into CacheKit (if available), transparently falling back to protected
+     * file cache when CacheKit rejects oversized payloads (e.g. >4 MiB) or is unavailable.
      */
-    public static function put(string $namespace, string $fingerprint, string $body, int $ttlSeconds): void
+    public static function put(string $namespace, string $fingerprint, string $body, int $ttlSeconds): bool
     {
         if ($ttlSeconds <= 0 || $body === '') {
-            return;
+            return false;
         }
 
         $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
         $ckKey = $safeNs . ':' . $fingerprint;
         if (EcosystemBridge::isCacheKitAvailable()) {
-            EcosystemBridge::cacheSet($ckKey, $body, $ttlSeconds);
-
-            return;
+            if (EcosystemBridge::cacheSet($ckKey, $body, $ttlSeconds)) {
+                return true;
+            }
+            DiagnosticLogger::record('cache_put_fallback', 'CacheKit 拒写，已回退文件缓存：' . $safeNs);
         }
 
         $dir = self::cacheDir();
         self::ensureDir($dir);
         $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
         $payload = (string) json_encode(['ts' => time(), 'body' => $body]);
-        self::writeFileAtomic($cacheFile, $payload);
+        $ok = self::writeFileAtomic($cacheFile, $payload);
+        if (!$ok) {
+            DiagnosticLogger::record('cache_put', '缓存文件写入失败：' . $safeNs);
+        }
 
         if (random_int(1, 20) === 1) {
             self::gc($dir, max($ttlSeconds * 2, 3600));
+        }
+
+        return $ok;
+    }
+
+    /**
+     * Acquire a single-flight file lock to prevent thundering-herd rebuilds.
+     * Returns a lock resource on success, false if busy (when $blocking is false),
+     * or null if locking is unavailable in the environment.
+     *
+     * @return resource|false|null
+     */
+    public static function acquireLock(string $name, bool $blocking = false)
+    {
+        $safe = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $name);
+        $dir = self::cacheDir();
+        self::ensureDir($dir);
+        $lockFile = $dir . '/' . $safe . '.lock';
+        if (is_link($lockFile)) {
+            return null;
+        }
+        $fp = @fopen($lockFile, 'c');
+        if ($fp === false) {
+            return null;
+        }
+        $flags = $blocking ? LOCK_EX : LOCK_EX | LOCK_NB;
+        if (!@flock($fp, $flags)) {
+            @fclose($fp);
+
+            return false;
+        }
+
+        return $fp;
+    }
+
+    /**
+     * @param resource|false|null $handle
+     */
+    public static function releaseLock($handle): void
+    {
+        if (is_resource($handle)) {
+            @flock($handle, LOCK_UN);
+            @fclose($handle);
         }
     }
 

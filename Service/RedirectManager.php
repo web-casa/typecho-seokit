@@ -206,6 +206,7 @@ final class RedirectManager
                     ->where('id = ?', $id),
                 Db::WRITE
             );
+            PublicCache::bumpVersion();
 
             return ['ok' => true, 'error' => '', 'id' => $id];
         }
@@ -214,6 +215,7 @@ final class RedirectManager
         $data['last_hit_at'] = 0;
         $data['created_at'] = $now;
         $id = (int) $db->query($db->insert('table.' . DatabaseMigrator::TABLE_REDIRECTS)->rows($data), Db::WRITE);
+        PublicCache::bumpVersion();
 
         return ['ok' => true, 'error' => '', 'id' => $id];
     }

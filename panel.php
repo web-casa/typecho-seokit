@@ -118,7 +118,9 @@ include 'menu.php';
                         : '尚未生成快照';
                     $cacheModeLabel = $overview['deferred']
                         ? '冷启动待扫描'
-                        : ($overview['fromCache'] ? '快照命中' : '实时生成') . ' · ' . $overview['cacheBackend'];
+                        : ($overview['stale'] ? '旧快照（待重新体检）' : ($overview['fromCache'] ? '快照命中' : '实时生成'))
+                            . ' · '
+                            . $overview['cacheBackend'];
                     ?>
                     <div class="seokit-kpi-grid">
                         <div class="seokit-kpi-card">
@@ -149,7 +151,7 @@ include 'menu.php';
                                 <h3 style="margin:0;">全站 SEO 健康度体检（11 项可下钻巡检）</h3>
                                 <span class="seokit-field-note">
                                     上次体检：<?php echo TextHelper::escHtml($lastScanLabel); ?>
-                                    · <?php echo TextHelper::escHtml($cacheModeLabel); ?>（变更自动失效，游标分批防内存溢出）
+                                    · <?php echo TextHelper::escHtml($cacheModeLabel); ?>（每批 300 篇游标低内存扫描）
                                 </span>
                             </div>
                             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -160,14 +162,16 @@ include 'menu.php';
                                         健康度 <strong class="seokit-tabular"><?php echo (int) $overview['healthScore']; ?></strong> / 100
                                     <?php endif; ?>
                                 </div>
-                                <form method="post" action="<?php echo TextHelper::escHtml($refreshAuditUrl); ?>" style="margin:0;">
-                                    <button type="submit" class="btn btn-s"><?php echo $overview['deferred'] ? '立即生成全站体检快照' : '立即重新体检'; ?></button>
-                                </form>
+                                <?php if ($isAdmin): ?>
+                                    <form method="post" action="<?php echo TextHelper::escHtml($refreshAuditUrl); ?>" style="margin:0;">
+                                        <button type="submit" class="btn btn-s"><?php echo $overview['deferred'] ? '立即生成全站体检快照' : '立即重新体检'; ?></button>
+                                    </form>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <?php if ($overview['deferred']): ?>
                             <div class="seokit-notice-banner" style="margin:12px 0 0;">
-                                检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无有效体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请点击右上角「立即生成全站体检快照」按 100 篇游标分批执行并写入缓存。
+                                检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无历史体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请管理员点击右上角「立即生成全站体检快照」按每批 300 篇游标同步扫描并写入缓存。
                             </div>
                         <?php else: ?>
                         <div class="typecho-table-wrap">

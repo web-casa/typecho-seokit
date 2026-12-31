@@ -152,7 +152,7 @@ final class AdminAction extends Widget implements ActionInterface
                 $this->handleClearDiagLogs();
                 break;
             case 'refresh_health_audit':
-                $this->requireRole($user, 'editor');
+                $this->requireRole($user, 'administrator');
                 $this->handleRefreshHealthAudit();
                 break;
             default:
@@ -649,21 +649,39 @@ final class AdminAction extends Widget implements ActionInterface
     private function handleRefreshHealthAudit(): void
     {
         $overview = HealthAuditService::computeOverview(Db::get(), Options::alloc(), null, true, false);
+        $saved = $overview['cacheSaved'];
         if ((string) ($this->request->get('format') ?? '') === 'json') {
-            $this->emitJson(200, [
-                'ok' => true,
+            $status = $overview['stale'] ? 409 : ($saved ? 200 : 500);
+            $this->emitJson($status, [
+                'ok' => !$overview['stale'] && $saved,
                 'healthScore' => $overview['healthScore'],
                 'totalPublic' => $overview['totalPublic'],
                 'generatedAt' => $overview['generatedAt'],
+                'cacheSaved' => $saved,
+                'stale' => $overview['stale'],
                 'cacheBackend' => $overview['cacheBackend']
             ]);
+
+            return;
+        }
+        if ($overview['stale']) {
+            $this->redirectPanel('overview', '另一体检任务正在执行中，请稍候刷新查看最新快照。', 'notice');
+
+            return;
+        }
+        if (!$saved) {
+            $this->redirectPanel(
+                'overview',
+                '体检已完成，但快照写入缓存失败，请检查缓存目录权限或诊断日志。',
+                'notice'
+            );
 
             return;
         }
         $this->redirectPanel(
             'overview',
             sprintf(
-                '全站 SEO 体检已完成：共扫描 %d 篇公开内容，健康度 %d / 100。',
+                '全站 SEO 体检已完成并写入缓存：共扫描 %d 篇公开内容，健康度 %d / 100。',
                 $overview['totalPublic'],
                 $overview['healthScore']
             ),
