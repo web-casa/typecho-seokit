@@ -469,6 +469,18 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         self::assertSame($now + 5, $stale['generatedAt']);
         self::assertNotEmpty($stale['issues']);
 
+        // When totalPublic <= deferThreshold, fingerprint change triggers synchronous recompute
+        // instead of serving the older 7-day stale snapshot.
+        MetaRepository::upsert($this->db, 'post', $c3, ['seo_score' => 90]);
+        $smallRecomputed = HealthAuditService::computeOverview($this->db, $options, $now + 10, false, true, 3);
+        self::assertFalse($smallRecomputed['deferred']);
+        self::assertFalse($smallRecomputed['stale']);
+        self::assertFalse($smallRecomputed['fromCache']);
+        self::assertSame($now + 10, $smallRecomputed['generatedAt']);
+        self::assertSame(2, $smallRecomputed['good']);
+        self::assertSame(0, $smallRecomputed['bad']);
+        self::assertTrue($smallRecomputed['cacheSaved']);
+
         // In-place table.fields mutation changes audit fingerprint without adding/removing rows.
         $fpBeforeField = HealthAuditService::buildAuditFingerprint($this->db, $options, $now + 5);
         $this->db->query(

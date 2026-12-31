@@ -252,6 +252,7 @@ final class PublicCache
 
             return false;
         }
+        @touch($lockFile);
 
         return $fp;
     }
@@ -486,6 +487,8 @@ final class PublicCache
                     || $file === 'version.txt'
                     || $file === '.htaccess'
                     || $file === 'index.php'
+                    || substr($file, -5) === '.lock'
+                    || strpos($file, '.tmp.') !== false
                 ) {
                     continue;
                 }

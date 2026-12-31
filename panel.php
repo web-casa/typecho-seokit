@@ -38,14 +38,16 @@ $db = Db::get();
 DatabaseMigrator::ensureSchemaCurrent($db);
 $config = ConfigManager::load($options);
 $isAdmin = $user->pass('administrator', true);
-$activeTab = (string) ($request->get('tab') ?? 'overview');
+$rawTab = $request->get('tab');
+$activeTab = is_string($rawTab) ? TextHelper::trim($rawTab) : 'overview';
 $validTabs = ['overview', 'terms', 'bulk', 'links', 'redirects', 'tools'];
 if (!in_array($activeTab, $validTabs, true)) {
     $activeTab = 'overview';
 }
 $pageSize = 20;
 $page = max(1, (int) ($request->get('page') ?? 1));
-$query = TextHelper::trim((string) ($request->get('q') ?? ''));
+$rawQuery = $request->get('q');
+$query = is_string($rawQuery) ? TextHelper::trim($rawQuery) : '';
 $adminBaseUrl = rtrim((string) $options->adminUrl, '/');
 $panelBase = $adminBaseUrl . '/extending.php?panel=' . rawurlencode('SEOKit/panel.php');
 $cacheKitActive = SynergyDetector::isPluginActive(SynergyDetector::CACHE_KIT, $options);
@@ -449,7 +451,8 @@ include 'menu.php';
 
                 <?php elseif ($activeTab === 'bulk'): ?>
                     <?php
-                    $issue = (string) ($request->get('issue') ?? '');
+                    $rawIssue = $request->get('issue');
+                    $issue = is_string($rawIssue) ? TextHelper::trim($rawIssue) : '';
                     if (!in_array($issue, HealthAuditService::VALID_ISSUES, true)) {
                         $issue = '';
                     }
@@ -548,7 +551,8 @@ include 'menu.php';
 
                 <?php elseif ($activeTab === 'links'): ?>
                     <?php
-                    $filter = (string) ($request->get('filter') ?? 'orphans');
+                    $rawFilter = $request->get('filter');
+                    $filter = is_string($rawFilter) ? TextHelper::trim($rawFilter) : 'orphans';
                     if (!in_array($filter, ['orphans', 'cornerstone', 'issues'], true)) {
                         $filter = 'orphans';
                     }
@@ -656,14 +660,19 @@ include 'menu.php';
 
                 <?php elseif ($activeTab === 'redirects'): ?>
                     <?php
-                    $prefillSource = TextHelper::normalizePath((string) ($request->get('prefill_source') ?? ''));
+                    $rawPrefillSource = $request->get('prefill_source');
+                    $prefillSource = TextHelper::normalizePath(
+                        is_string($rawPrefillSource) ? TextHelper::trim($rawPrefillSource) : ''
+                    );
                     if ($prefillSource === '/') {
                         $prefillSource = '';
                     }
                     $redirPage = max(1, (int) ($request->get('rpage') ?? $page));
                     $logPage = max(1, (int) ($request->get('lpage') ?? 1));
-                    $rq = TextHelper::trim((string) ($request->get('rq') ?? ''));
-                    $lq = TextHelper::trim((string) ($request->get('lq') ?? ''));
+                    $rawRq = $request->get('rq');
+                    $rq = is_string($rawRq) ? TextHelper::trim($rawRq) : '';
+                    $rawLq = $request->get('lq');
+                    $lq = is_string($rawLq) ? TextHelper::trim($rawLq) : '';
 
                     $rCntQ = $db->select(['COUNT(*)' => 'cnt'])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);
                     $rDataQ = $db->select()->from('table.' . DatabaseMigrator::TABLE_REDIRECTS);

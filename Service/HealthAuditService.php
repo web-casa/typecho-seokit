@@ -337,21 +337,26 @@ final class HealthAuditService
 
         // Preserve stale-while-revalidate snapshot when content changed/expired on large sites.
         if ($allowDeferColdStart && !$forceRefresh && $deferThreshold >= 0) {
-            $staleRaw = PublicCache::get(self::CACHE_NS_OVERVIEW_LATEST, 'latest', self::STALE_SNAPSHOT_TTL_SECONDS);
-            if ($staleRaw !== null) {
-                $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
-                unset($staleRaw);
-                if ($staleDecoded !== null) {
-                    $staleDecoded['fromCache'] = true;
-                    $staleDecoded['stale'] = true;
-                    $staleDecoded['deferred'] = false;
-                    $staleDecoded['cacheSaved'] = true;
-
-                    return $staleDecoded;
-                }
-            }
             $totalPublic = self::countPublicContents($db, $now);
             if ($totalPublic > $deferThreshold) {
+                $staleRaw = PublicCache::get(
+                    self::CACHE_NS_OVERVIEW_LATEST,
+                    'latest',
+                    self::STALE_SNAPSHOT_TTL_SECONDS
+                );
+                if ($staleRaw !== null) {
+                    $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
+                    unset($staleRaw);
+                    if ($staleDecoded !== null) {
+                        $staleDecoded['fromCache'] = true;
+                        $staleDecoded['stale'] = true;
+                        $staleDecoded['deferred'] = false;
+                        $staleDecoded['cacheSaved'] = true;
+
+                        return $staleDecoded;
+                    }
+                }
+
                 return self::buildDeferredSummary($db, $now, $totalPublic);
             }
         }
@@ -536,7 +541,6 @@ final class HealthAuditService
         $pageSize = max(1, min(100, $pageSize));
         $queryLower = TextHelper::strtolower(TextHelper::trim($query));
 
-        $resolver = new TrustedUrlResolver($db, $options);
         $fingerprint = self::buildAuditFingerprint($db, $options, $now);
         $rawLinks = PublicCache::get(self::CACHE_NS_LINKS, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
         $items = null;
@@ -580,8 +584,6 @@ final class HealthAuditService
 
         $total = count($items);
         $slice = array_slice($items, ($page - 1) * $pageSize, $pageSize);
-
-        unset($resolver);
 
         return ['total' => $total, 'rows' => $slice];
     }
