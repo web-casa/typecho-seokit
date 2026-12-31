@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TypechoPlugin\SEOKit\Tests\Seo;
+
+use TypechoPlugin\SEOKit\Service\BackupRestoreService;
+use TypechoPlugin\SEOKit\Service\ConfigManager;
+use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
+use TypechoPlugin\SEOKit\Service\EligibilityPolicy;
+use TypechoPlugin\SEOKit\Service\FallbackSitemapGenerator;
+use TypechoPlugin\SEOKit\Service\HeadManager;
+use TypechoPlugin\SEOKit\Service\HealthAuditService;
+use TypechoPlugin\SEOKit\Service\InternalLinkRecommender;
+use TypechoPlugin\SEOKit\Service\LinkGraphService;
+use TypechoPlugin\SEOKit\Service\MetaRepository;
+use TypechoPlugin\SEOKit\Service\PublicCache;
+use TypechoPlugin\SEOKit\Service\RedirectManager;
+use TypechoPlugin\SEOKit\Service\TrustedUrlResolver;
+use TypechoPlugin\SEOKit\Service\UrlIndexService;
+use TypechoPlugin\SEOKit\Tests\TestCase\TypechoSqliteTestCase;
+
+final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
+{
+    public function testLegacyCustomFieldsPreservedOnFirstUpsertAndLinkCountInsert(): void
+    {
+        $cid = $this->insertContent(['title' => '老站历史文章', 'slug' => 'legacy-post', 'status' => 'publish']);
+        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'canonical', 'type' => 'str', 'str_value' => 'https://example.org/a', 'int_value' => 0, 'float_value' => 0.0]));
+        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'noindex', 'type' => 'str', 'str_value' => '1', 'int_value' => 0, 'float_value' => 0.0]));
+        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'sitemap_exclude', 'type' => 'str', 'str_value' => '1', 'int_value' => 0, 'float_value' => 0.0]));
+        $this->db->query($this->db->insert('table.fields')->rows(['cid' => $cid, 'name' => 'og_image', 'type' => 'str', 'str_value' => 'https://example.org/og.jpg', 'int_value' => 0, 'float_value' => 0.0]));
+
+        // Simulate bulk edit only modifying SEO title on a post with NO existing seokit_meta row.
+        MetaRepository::upsert($this->db, 'post', $cid, ['seo_title' => '新标题']);
+        $saved = MetaRepository::find($this->db, 'post', $cid);
+        self::assertNotNull($saved);
+        self::assertSame('新标题', $saved['seo_title']);
+        self::assertSame('https://example.org/a', $saved['canonical_url']);
+        self::assertSame(1, $saved['robots_noindex']);
+        self::assertSame(1, $saved['sitemap_exclude']);
+        self::assertSame('https://example.org/og.jpg', $saved['og_image']);
+
+        // Syncing shared fields back MUST keep all legacy values intact!
+        MetaRepository::syncSharedFieldsToLive($this->db, $cid, $saved);
+        $fieldsAfter = MetaRepository::loadContentFields($this->db, $cid);
+        self::assertSame('https://example.org/a', $fieldsAfter['canonical']);
+        self::assertSame('1', $fieldsAfter['noindex']);
+        self::assertSame('1', $fieldsAfter['sitemap_exclude']);
+        self::assertSame('https://example.org/og.jpg', $fieldsAfter['og_image']);
+    }
+
+    public function testRelativeCanonicalDecoupledEligibilityAndPaginatedArchiveCanonical(): void
+    {
+        $options = $this->reloadOptions();
+        $resolver = new TrustedUrlResolver($this->db, $options);
+        $now = time();
+
+        $row = ['type' => 'post', 'status' => 'publish', 'password' => '', 'created' => $now - 60];
+        $self = 'https://example.com/archives/1/';
+
+        // Relative self canonical MUST be accepted as indexable!
+        self::assertTrue(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => '/archives/1/'], [], $self, $now, $resolver));
+        // Different canonical MUST be rejected.
+        self::assertFalse(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => 'https://example.com/archives/2/'], [], $self, $now, $resolver));
+        // Query string differences MUST be preserved during comparison.
+        self::assertFalse(EligibilityPolicy::isSearchIndexable($row, ['canonical_url' => 'https://example.com/archives/1/?lang=en'], [], $self, $now, $resolver));
+
+        // sitemap_exclude=1 excludes from Sitemap & llms.txt but NOT from Markdown delivery!
+        self::assertFalse(EligibilityPolicy::isSitemapEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
+        self::assertFalse(EligibilityPolicy::isLlmsTxtEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
+        self::assertTrue(EligibilityPolicy::isMarkdownEligible($row, ['sitemap_exclude' => 1], [], $self, $now, $resolver));
+
+        // Paginated archive self-referencing canonical & automatic page title suffix.
+        $this->insertUser();
+        $this->insertContent(['title' => '分页文章1', 'slug' => 'p1', 'status' => 'publish', 'created' => $now - 10]);
+        $archive = \Widget\Archive::alloc('type=index');
+        $refPage = new \ReflectionProperty($archive, 'currentPage');
+        if (PHP_VERSION_ID < 80100) {
+            $refPage->setAccessible(true);
+        }
+        $refPage->setValue($archive, 2);
+        $pagedUrl = $resolver->archivePaginatedUrl($archive, 'index', 2);
+        self::assertIsString($pagedUrl);
+        self::assertStringContainsString('/page/2/', $pagedUrl);
+        $payload = HeadManager::buildHeadPayload($archive, $options, $this->db);
+        self::assertStringContainsString('/page/2/', $payload['block']);
+        self::assertStringContainsString('第 2 页', $payload['title']);
+    }
+
+    public function testUrlIndexExclusionAndSitemapPaginationAndCacheEtag(): void
+    {
+        foreach (['mysql', 'pgsql', 'sqlite'] as $driver) {
+            $joined = implode("\n", DatabaseMigrator::buildCreateStatements($driver, 'typecho_'));
+            self::assertStringContainsString('seokit_url_index', $joined);
+        }
+
+        $options = $this->reloadOptions();
+        $now = time();
+        $c1 = $this->insertContent(['title' => '公开一', 'slug' => 'pub1', 'status' => 'publish', 'created' => $now - 120]);
+        $c2 = $this->insertContent(['title' => '公开二', 'slug' => 'pub2', 'status' => 'publish', 'created' => $now - 90]);
+        $cFut = $this->insertContent(['title' => '定时文章', 'slug' => 'fut', 'status' => 'publish', 'created' => $now + 3600]);
+        $cPw = $this->insertContent(['title' => '密码文章', 'slug' => 'pw', 'status' => 'publish', 'created' => $now - 60, 'password' => 'secret']);
+
+        $step = UrlIndexService::rebuildChunk($this->db, $options, 0, 50, $now);
+        self::assertTrue($step['done']);
+        $resolved = UrlIndexService::resolvePublicPathsToCids($this->db, $options, [
+            '/archives/' . $c1 . '/',
+            '/archives/' . $cFut . '/',
+            '/archives/' . $cPw . '/'
+        ], $now);
+        self::assertSame($c1, $resolved['/archives/' . $c1]);
+        self::assertArrayNotHasKey('/archives/' . $cFut, $resolved);
+        self::assertArrayNotHasKey('/archives/' . $cPw, $resolved);
+
+        // Fallback Sitemap pagination beyond pageSize=1 outputs <sitemapindex>.
+        $indexXml = FallbackSitemapGenerator::generateSitemapXml($this->db, $options, $now, 1);
+        self::assertStringContainsString('<sitemapindex', $indexXml);
+        self::assertStringContainsString('sitemap-seokit-1.xml', $indexXml);
+        self::assertStringContainsString('sitemap-seokit-2.xml', $indexXml);
+        $page1 = FallbackSitemapGenerator::generateSitemapPageXml($this->db, $options, 1, 1, $now);
+        self::assertIsString($page1);
+        self::assertStringContainsString('<urlset', $page1);
+        self::assertNull(FallbackSitemapGenerator::generateSitemapPageXml($this->db, $options, 99, 1, $now));
+
+        // Cache + ETag / 304 helper
+        PublicCache::clearAll();
+        $calls = 0;
+        $fp = PublicCache::buildFingerprint($this->db, ConfigManager::defaults(), 't');
+        $v1 = PublicCache::remember('unit', $fp, 60, static function () use (&$calls): string {
+            $calls++;
+
+            return 'hello-' . (string) $calls;
+        });
+        $v2 = PublicCache::remember('unit', $fp, 60, static function () use (&$calls): string {
+            $calls++;
+
+            return 'hello-' . (string) $calls;
+        });
+        self::assertSame('hello-1', $v1);
+        self::assertSame('hello-1', $v2);
+        $etag = PublicCache::computeEtag($v1);
+        self::assertTrue(PublicCache::matchesIfNoneMatch($etag, 'W/' . $etag));
+        PublicCache::clearAll();
+        self::assertGreaterThan(0, $c2);
+    }
+
+    public function testHealthAuditLinkRecommenderAndBackupRestoreUndo(): void
+    {
+        $options = $this->reloadOptions();
+        $now = time();
+
+        $cPillar = $this->insertContent([
+            'title' => 'Linux 服务器安全加固指南',
+            'slug' => 'linux-security',
+            'status' => 'publish',
+            'created' => $now - 200 * 86400,
+            'modified' => $now - 200 * 86400,
+            'text' => '<!--markdown-->' . str_repeat('服务器安全配置是运维核心任务。', 15) . ' ![](/a.png)'
+        ]);
+        $cChild = $this->insertContent([
+            'title' => 'Nginx 性能调优与服务器安全',
+            'slug' => 'nginx-tuning',
+            'status' => 'publish',
+            'created' => $now - 100,
+            'text' => '<!--markdown-->本文探讨 Linux 服务器安全 与 [旧地址](/old-moved.html) 以及 [死链](/no-such-post.html)。'
+        ]);
+        $cUnrelatedOrphan = $this->insertContent([
+            'title' => '周末烘焙松饼食谱',
+            'slug' => 'baking-pancake',
+            'status' => 'publish',
+            'created' => $now - 50,
+            'text' => '<!--markdown-->低筋面粉鸡蛋牛奶混合煎至金黄。'
+        ]);
+        $this->insertContent([
+            'title' => '私密文章不计入公开口径',
+            'slug' => 'private-one',
+            'status' => 'private',
+            'created' => $now - 100
+        ]);
+
+        MetaRepository::upsert($this->db, 'post', $cPillar, [
+            'focus_kw' => '服务器安全',
+            'is_cornerstone' => 1,
+            'seo_score' => 82
+        ]);
+        MetaRepository::upsert($this->db, 'post', $cChild, [
+            'focus_kw' => '服务器安全',
+            'seo_score' => 60
+        ]);
+        RedirectManager::saveRule($this->db, '/old-moved.html', 'exact', '/archives/' . $cPillar . '/', 301);
+
+        // Strict public KPI reconciliation: good + warn + bad + unscored === totalPublic === 3 (excludes private).
+        $ov = HealthAuditService::computeOverview($this->db, $options, $now);
+        self::assertSame(3, $ov['totalPublic']);
+        self::assertSame($ov['totalPublic'], $ov['good'] + $ov['warn'] + $ov['bad'] + $ov['unscored']);
+        self::assertContains($cPillar, $ov['issueCids']['stale_cornerstone']);
+        self::assertContains($cPillar, $ov['issueCids']['missing_img_alt']);
+        self::assertContains($cPillar, $ov['issueCids']['kw_cannibalization']);
+        self::assertContains($cChild, $ov['issueCids']['broken_or_redirected_links']);
+
+        $linkIssues = HealthAuditService::queryLinkIssues($this->db, $options, '', 1, 20, $now);
+        self::assertSame(2, $linkIssues['total']);
+
+        // InternalLinkRecommender must recommend cornerstone post matching focus keyword & body,
+        // and MUST NOT recommend unrelated orphan posts solely from the orphan boost.
+        $recs = InternalLinkRecommender::recommend($this->db, $options, [
+            'cid' => $cChild,
+            'title' => 'Nginx 性能调优与服务器安全',
+            'text' => '本文探讨服务器安全最佳实践。',
+            'focus_kw' => '服务器安全'
+        ], 5, $now);
+        self::assertNotEmpty($recs);
+        self::assertSame($cPillar, $recs[0]['cid']);
+        self::assertSame('服务器安全', $recs[0]['anchor']);
+        self::assertNotContains($cUnrelatedOrphan, array_column($recs, 'cid'));
+
+        // Ensure LinkGraph uses URL index cleanly.
+        LinkGraphService::rebuildForSource($this->db, $options, $cChild, 'post', '[安全指南](/archives/' . $cPillar . '/)', true);
+        $edges = InternalLinkRecommender::inspectLinksForPost($this->db, $options, $cPillar);
+        self::assertCount(1, $edges['incoming']);
+        self::assertSame($cChild, $edges['incoming'][0]['cid']);
+
+        // Full backup export -> mutate -> restore -> rollback undo snapshot.
+        $backup = BackupRestoreService::exportFullBackup($this->db, ConfigManager::defaults());
+        self::assertSame(BackupRestoreService::BACKUP_FORMAT, $backup['format']);
+        $backupJson = (string) json_encode($backup);
+
+        MetaRepository::upsert($this->db, 'post', $cPillar, ['seo_title' => '已改坏的标题']);
+        $restoreRes = BackupRestoreService::importFullBackup($this->db, $backupJson, 'merge');
+        self::assertTrue($restoreRes['ok']);
+        $restoredMeta = MetaRepository::find($this->db, 'post', $cPillar);
+        self::assertNotNull($restoredMeta);
+        self::assertSame('', $restoredMeta['seo_title']);
+        self::assertNotNull(BackupRestoreService::getUndoSnapshotInfo());
+
+        $undoRes = BackupRestoreService::rollbackUndoSnapshot($this->db);
+        self::assertTrue($undoRes['ok']);
+        $afterUndo = MetaRepository::find($this->db, 'post', $cPillar);
+        self::assertNotNull($afterUndo);
+        self::assertSame('已改坏的标题', $afterUndo['seo_title']);
+
+        // Formula-safe CSV export check (including direct leading-whitespace bypass test on TextHelper::escCsv).
+        self::assertSame("' =1+1", \TypechoPlugin\SEOKit\Service\TextHelper::escCsv(" \x0C=1+1"));
+        self::assertSame("' =cmd()", \TypechoPlugin\SEOKit\Service\TextHelper::escCsv(' =cmd()'));
+        MetaRepository::upsert($this->db, 'post', $cChild, ['seo_title' => '=cmd()', 'seo_desc' => " \x0C=1+1"]);
+        $csv = BackupRestoreService::exportMetaCsv($this->db);
+        self::assertStringContainsString("'=cmd()", $csv);
+        self::assertStringContainsString("'=1+1", $csv);
+
+        // Strict backup format check rejects JSON missing format header.
+        self::assertFalse(BackupRestoreService::importFullBackup($this->db, '{"content_meta":[]}')['ok']);
+
+        // Undo snapshot MUST preserve existing approved external redirect rules.
+        RedirectManager::saveRule($this->db, '/ext-old', 'exact', 'https://partner.example/dest', 301, '', true);
+        $snapRes = BackupRestoreService::saveUndoSnapshot($this->db, 'test external redirect undo');
+        self::assertTrue($snapRes['ok']);
+        $this->db->query($this->db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS), \Typecho\Db::WRITE);
+        $undoExt = BackupRestoreService::rollbackUndoSnapshot($this->db);
+        self::assertTrue($undoExt['ok']);
+        self::assertStringNotContainsString('未能恢复', $undoExt['message']);
+        $extAfter = RedirectManager::matchRule($this->db, '/ext-old');
+        self::assertIsArray($extAfter);
+        self::assertSame('https://partner.example/dest', $extAfter['target_url']);
+    }
+}

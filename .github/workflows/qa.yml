@@ -1,0 +1,99 @@
+name: Typecho SEOKit QA
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  static-qa:
+    name: CS, PHPCompatibility & PHPStan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.4'
+          extensions: dom, json, libxml, mbstring, pdo_sqlite, sqlite3, xmlwriter, curl
+          tools: composer:v2
+          coverage: none
+
+      - name: Install dev dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare Typecho cores
+        run: bash scripts/prepare-typecho-cores.sh v1.2.1 v1.3.0 master
+
+      - name: Run PHP syntax lint
+        run: find Plugin.php PublicAction.php AdminAction.php panel.php Service -type f -name '*.php' -print0 | xargs -0 -n1 -P4 php -l -n | (! grep -v "No syntax errors detected")
+
+      - name: Run PHP-CS-Fixer check
+        run: vendor/bin/php-cs-fixer fix --dry-run --diff
+
+      - name: Run PHPCS (PSR-12 + PHPCompatibility 7.4-8.6)
+        run: vendor/bin/phpcs
+
+      - name: Run PHPStan Level 8 (v1.3.0 & master)
+        run: |
+          TYPECHO_CORE_REF=v1.3.0 vendor/bin/phpstan analyse --no-progress
+          TYPECHO_CORE_REF=master vendor/bin/phpstan analyse --no-progress
+
+  test-matrix:
+    name: PHP ${{ matrix.php }} x Typecho ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        core: ['v1.2.1', 'v1.3.0', 'master']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, json, libxml, mbstring, pdo_sqlite, sqlite3, xmlwriter, curl
+          tools: composer:v2
+          coverage: none
+
+      - name: Install dev dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare Typecho core ${{ matrix.core }}
+        run: bash scripts/prepare-typecho-cores.sh "${{ matrix.core }}"
+
+      - name: Run PHPUnit 9.6 suite
+        run: TYPECHO_CORE_REF="${{ matrix.core }}" vendor/bin/phpunit
+
+  build-artifact:
+    name: Clean Release Zip
+    runs-on: ubuntu-latest
+    needs: [static-qa, test-matrix]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Build and verify SEOKit.zip
+        run: bash scripts/build-release.sh
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SEOKit-zip
+          path: dist/SEOKit.zip
