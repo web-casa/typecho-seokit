@@ -86,6 +86,16 @@ final class SettingsFormRenderer
         $skLabel = $speedKitActive ? '✅ 已联动失效' : 'ℹ️ 未启用';
         $secLabel = $securityKitActive ? '✅ 已共存' : 'ℹ️ 未启用';
 
+        $themeEsc = is_array($synergy['themeEscaping'] ?? null)
+            ? $synergy['themeEscaping']
+            : ['ok' => true, 'unescapedFiles' => []];
+        $themeEscFiles = is_array($themeEsc['unescapedFiles'] ?? null) ? $themeEsc['unescapedFiles'] : [];
+        $themeEscLabel = (bool) ($themeEsc['ok'] ?? true)
+            ? '✅ 已转义'
+            : '⚠️ 检测到 '
+            . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
+            . ' 直接调用 ->title()/->fields->*()，建议改用 htmlspecialchars()';
+
         // Stylesheet & diagnostic synergy card
         $diagHtml =
             '<link rel="stylesheet" href="'
@@ -118,6 +128,9 @@ final class SettingsFormRenderer
             . '（header()：'
             . ((bool) $synergy['themeHeaderOk'] ? '✅' : '⚠️ 智能兜底')
             . '）</div>'
+            . '<div>主题输出转义：'
+            . $themeEscLabel
+            . '</div>'
             . '<div>CacheKit 对象缓存：'
             . $ckLabel
             . '</div>'

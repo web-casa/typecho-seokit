@@ -118,7 +118,7 @@ include 'menu.php';
                     <div class="seokit-card-box">
                         <div class="seokit-health-header">
                             <div>
-                                <h3 style="margin:0;">全站 SEO 健康度体检（11 项可下钻巡检）</h3>
+                                <h3 style="margin:0;">全站 SEO 健康度体检（12 项可下钻巡检）</h3>
                                 <span class="seokit-field-note">
                                     上次体检：<?php echo TextHelper::escHtml($lastScanLabel); ?>
                                     · <?php echo TextHelper::escHtml($cacheModeLabel); ?>（每批 300 篇游标低内存扫描）
@@ -182,9 +182,22 @@ include 'menu.php';
 
                     <div class="seokit-card-box">
                         <h3>环境与生态插件协同状态</h3>
+                        <?php
+                        $themeEsc = is_array($synergy['themeEscaping'] ?? null)
+                            ? $synergy['themeEscaping']
+                            : ['ok' => true, 'unescapedFiles' => []];
+                        $themeEscFiles = is_array($themeEsc['unescapedFiles'] ?? null)
+                            ? $themeEsc['unescapedFiles']
+                            : [];
+                        ?>
                         <p>
                             当前主题：<strong><?php echo TextHelper::escHtml((string) $synergy['themeName']); ?></strong>
-                            （<code>$this->header()</code> 调用：<?php echo $synergy['themeHeaderOk'] ? '✅ 正常' : '⚠️ 未检测到，依赖智能接管模式兜底'; ?>）
+                            （<code>$this->header()</code> 调用：<?php echo $synergy['themeHeaderOk'] ? '✅ 正常' : '⚠️ 未检测到，依赖智能接管模式兜底'; ?>
+                            · 模板转义：<?php echo !empty($themeEsc['ok'])
+                                ? '✅ 已转义'
+                                : '⚠️ 检测到 '
+                                    . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
+                                    . ' 直接调用 <code>-&gt;title()</code>/<code>-&gt;fields-&gt;*()</code>，建议改用 <code>htmlspecialchars($this-&gt;title)</code>'; ?>）
                             · 伪静态：<?php echo $synergy['rewriteOn'] ? '✅ 已开启' : '⚠️ 未开启'; ?>
                             · HTTPS：<?php echo $synergy['isHttps'] ? '✅ 已启用' : '⚠️ 未启用'; ?>
                         </p>

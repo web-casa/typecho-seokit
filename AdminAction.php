@@ -461,6 +461,8 @@ final class AdminAction extends Widget implements ActionInterface
                 'text' => (string) ($row['text'] ?? ''),
                 'focus_kw' => $focusKw,
                 'is_cornerstone' => (int) ($mergedMeta['is_cornerstone'] ?? 0),
+                'geo_summary' => (string) ($mergedMeta['geo_summary'] ?? ''),
+                'geo_takeaways' => (string) ($mergedMeta['geo_takeaways'] ?? ''),
                 'site_url' => $siteUrl,
                 'kw_conflicts' => $conflicts,
                 'default_title_template' => (string) ($config[$tplKey] ?? ''),

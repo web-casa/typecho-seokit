@@ -207,6 +207,8 @@ final class AdminMaintenanceService
                 'text' => (string) ($row['text'] ?? ''),
                 'focus_kw' => $focusKw,
                 'is_cornerstone' => (int) $existing['is_cornerstone'],
+                'geo_summary' => (string) ($existing['geo_summary'] ?? ''),
+                'geo_takeaways' => (string) ($existing['geo_takeaways'] ?? ''),
                 'site_url' => $siteUrl,
                 'kw_conflicts' => $conflicts,
                 'default_title_template' => (string) ($config[$tplKey] ?? ''),

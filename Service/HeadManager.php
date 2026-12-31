@@ -520,6 +520,7 @@ final class HeadManager
                 'title' => $finalTitle,
                 'headline' => $primaryTitle,
                 'description' => $finalDesc,
+                'abstract' => TextHelper::trim((string) ($meta['geo_summary'] ?? '')),
                 'image' => $coverImage,
                 'published_iso' => $publishedIso,
                 'modified_iso' => $modifiedIso,

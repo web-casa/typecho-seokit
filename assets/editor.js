@@ -216,6 +216,8 @@
     var seoDescRaw = String(inp.seo_desc || '').trim();
     var slug = String(inp.slug || '').trim();
     var rawText = String(inp.text || '');
+    var geoSummary = String(inp.geo_summary || '').trim();
+    var geoTakeaways = String(inp.geo_takeaways || '').trim();
     var focusKw = String(inp.focus_kw || '').replace(/\s+/g, ' ').trim().toLowerCase();
     var isCorner = Number(inp.is_cornerstone || 0) === 1;
     var siteUrl = String(inp.site_url || '').replace(/\/$/, '');
@@ -341,6 +343,29 @@
     var hasStruct = /^(?:[ \t]*(?:[-*+]|\d+\.)[ \t]+\S|[ \t]*\|.+\|)/m.test(bodyNoCode) || /<(?:ul|ol|table)\b/i.test(bodyNoCode);
     readChecks.push({ id: 'geo_struct', status: hasStruct ? 'good' : 'warn', label: hasStruct ? 'GEO：包含列表或对比表格' : 'GEO：缺少列表或对比表格', detail: hasStruct ? '便于引擎提取结构化要点。' : '建议增加步骤列表或对比表格。' });
 
+    var answerCuesZh = ['是指', '定义为', '核心结论', '总结来说', '简而言之', '一句话总结', '核心要点', '关键在于'];
+    var hasAnswerSignal = geoSummary !== '' || geoTakeaways !== '';
+    if (!hasAnswerSignal) {
+      for (var ac = 0; ac < answerCuesZh.length; ac++) {
+        if (plain.indexOf(answerCuesZh[ac]) !== -1) {
+          hasAnswerSignal = true;
+          break;
+        }
+      }
+    }
+    if (!hasAnswerSignal && /(?:^|[^a-zA-Z])(?:is defined as|in summary|key takeaways?|tl;dr|in short|to summarize)(?![a-zA-Z])/i.test(plain)) {
+      hasAnswerSignal = true;
+    }
+    var hasDataSignal = /\d+(?:\.\d+)?\s*%/.test(plain)
+      || /(?:^|[^a-zA-Z0-9])(?:\d+(?:\.\d+)?\s*(?:ms|kb|mb|gb|tb|px|qps|rps)(?![a-zA-Z])|v\d+\.\d+(?:\.\d+)?(?![a-zA-Z0-9]))/i.test(plain)
+      || /\d+(?:\.\d+)?\s*(?:倍|篇|条|项|个|秒|毫秒|分钟|小时|天|年)/.test(plain);
+    var hasSourceSignal = lnk.external > 0;
+    var citSignals = (hasAnswerSignal ? 1 : 0) + (hasDataSignal ? 1 : 0) + (hasSourceSignal ? 1 : 0);
+    if (citSignals >= 2) readChecks.push({ id: 'geo_citability', status: 'good', label: 'GEO：AI 可引用性信号充足（启发式）', detail: '具备多项结论、量化数据或来源信号。' });
+    else if (citSignals === 1) readChecks.push({ id: 'geo_citability', status: 'warn', label: 'GEO：可补充摘要、量化数据或来源引用（启发式）', detail: '当前仅满足 1 项启发式信号（不承诺 AI 引用率或排名提升）。' });
+    else if (units >= 350) readChecks.push({ id: 'geo_citability', status: 'bad', label: 'GEO：长文缺少摘要结论、量化数据与来源（启发式）', detail: '建议补充 TL;DR 摘要、核心要点、真实数据或权威来源链接。' });
+    else readChecks.push({ id: 'geo_citability', status: 'warn', label: 'GEO：建议补充一句话摘要或量化事实（启发式）', detail: '启发式分析：补充明确结论与一手出处有助于信息抽取。' });
+
     return {
       effectiveTitle: effectiveTitle,
       plain: plain,
@@ -377,6 +402,8 @@
   var elFocus = document.getElementById('seokit-focus-kw');
   var elSeoTitle = document.getElementById('seokit-seo-title');
   var elSeoDesc = document.getElementById('seokit-seo-desc');
+  var elGeoSummary = document.getElementById('seokit-geo-summary');
+  var elGeoTakeaways = document.getElementById('seokit-geo-takeaways');
   var elOgTitle = document.getElementById('seokit-og-title');
   var elOgDesc = document.getElementById('seokit-og-desc');
   var elOgImg = document.getElementById('seokit-og-image');
@@ -482,6 +509,8 @@
       seo_desc: seoDescRaw,
       slug: slug,
       text: rawText,
+      geo_summary: elGeoSummary ? elGeoSummary.value : '',
+      geo_takeaways: elGeoTakeaways ? elGeoTakeaways.value : '',
       focus_kw: focusKw,
       is_cornerstone: elCornerHidden && elCornerHidden.value === '1' ? 1 : 0,
       site_url: cfg.siteUrl || '',
@@ -670,7 +699,7 @@
     if (timer) clearTimeout(timer);
     timer = setTimeout(runAnalysis, 180);
   }
-  [elTitle, elText, elSlug, elFocus, elSeoTitle, elSeoDesc, elOgTitle, elOgDesc, elOgImg].forEach(function (el) {
+  [elTitle, elText, elSlug, elFocus, elSeoTitle, elSeoDesc, elGeoSummary, elGeoTakeaways, elOgTitle, elOgDesc, elOgImg].forEach(function (el) {
     if (el) {
       el.addEventListener('input', schedule);
       el.addEventListener('change', schedule);

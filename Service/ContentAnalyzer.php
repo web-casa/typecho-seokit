@@ -91,6 +91,8 @@ final class ContentAnalyzer
         $seoDesc = TextHelper::trim((string) ($input['seo_desc'] ?? ''));
         $slug = TextHelper::trim((string) ($input['slug'] ?? ''));
         $rawText = (string) ($input['text'] ?? '');
+        $geoSummary = TextHelper::trim((string) ($input['geo_summary'] ?? ''));
+        $geoTakeaways = TextHelper::trim((string) ($input['geo_takeaways'] ?? ''));
         $focusKw = TextHelper::strtolower(TextHelper::collapseWhitespace((string) ($input['focus_kw'] ?? '')));
         $isCornerstone = (int) ($input['is_cornerstone'] ?? 0) === 1;
         $siteUrl = rtrim((string) ($input['site_url'] ?? ''), '/');
@@ -464,6 +466,73 @@ final class ContentAnalyzer
                 ? '结构化步骤与表格更易于搜索引擎和回答引擎提取要点。'
                 : '建议用有序/无序列表或 Markdown 表格呈现对比与步骤。'
         );
+
+        // GEO: Heuristic AI citability check (aligned strictly with assets/editor.js)
+        $hasAnswerSignal = $geoSummary !== '' || $geoTakeaways !== '';
+        if (!$hasAnswerSignal) {
+            foreach ([
+                '是指',
+                '定义为',
+                '核心结论',
+                '总结来说',
+                '简而言之',
+                '一句话总结',
+                '核心要点',
+                '关键在于'
+            ] as $cue) {
+                if (strpos($plainText, $cue) !== false) {
+                    $hasAnswerSignal = true;
+                    break;
+                }
+            }
+        }
+        if (
+            !$hasAnswerSignal
+            && preg_match(
+                '/(?:^|[^a-zA-Z])(?:is defined as|in summary|key takeaways?|tl;dr|in short|to summarize)(?![a-zA-Z])/i',
+                $plainText
+            ) === 1
+        ) {
+            $hasAnswerSignal = true;
+        }
+        $hasDataSignal =
+            preg_match('/\d+(?:\.\d+)?\s*%/', $plainText) === 1
+            || preg_match(
+                '/(?:^|[^a-zA-Z0-9])(?:\d+(?:\.\d+)?\s*(?:ms|kb|mb|gb|tb|px|qps|rps)(?![a-zA-Z])|v\d+\.\d+(?:\.\d+)?(?![a-zA-Z0-9]))/i',
+                $plainText
+            ) === 1
+            || preg_match('/\d+(?:\.\d+)?\s*(?:倍|篇|条|项|个|秒|毫秒|分钟|小时|天|年)/u', $plainText) === 1;
+        $hasSourceSignal = $linkStats['external'] > 0;
+        $citSignals = ($hasAnswerSignal ? 1 : 0) + ($hasDataSignal ? 1 : 0) + ($hasSourceSignal ? 1 : 0);
+        if ($citSignals >= 2) {
+            $readChecks[] = self::check(
+                'geo_citability',
+                'good',
+                'GEO：AI 可引用性信号充足（启发式）',
+                '同时具备明确结论/摘要、量化数据或外部来源中的多项信号。'
+            );
+        } elseif ($citSignals === 1) {
+            $readChecks[] = self::check(
+                'geo_citability',
+                'warn',
+                'GEO：可补充摘要、量化数据或来源引用（启发式）',
+                '当前仅满足 1 项启发式信号（不承诺 AI 引用率或排名提升）。'
+            );
+        } elseif ($wordCount >= 350) {
+            $readChecks[] = self::check(
+                'geo_citability',
+                'bad',
+                'GEO：长文缺少摘要结论、量化数据与来源（启发式）',
+                '建议补充 TL;DR 摘要、核心要点、真实数据或权威来源链接。'
+            );
+        } else {
+            $readChecks[] = self::check(
+                'geo_citability',
+                'warn',
+                'GEO：建议补充一句话摘要或量化事实（启发式）',
+                '启发式分析：补充明确结论与一手出处有助于信息抽取。'
+            );
+        }
 
         return [
             'seoScore' => self::computeScore($seoChecks),

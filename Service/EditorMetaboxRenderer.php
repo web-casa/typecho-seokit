@@ -510,6 +510,20 @@ final class EditorMetaboxRenderer
                     <div class="seokit-info-banner">
                         针对中文（CJK）与英文混排深度调优：同时检查段落墙、超长句占比、过渡连接词、小标题间隔，以及适合 AI 搜索（ChatGPT / Perplexity / Google AIO）提取的<strong>首段直答与结构化列表/表格</strong>。
                     </div>
+                    <div class="seokit-field">
+                        <label for="seokit-geo-summary">一句话核心摘要 / TL;DR（可选，用于 /seokit-md、/llms.txt 与 Schema abstract）</label>
+                        <textarea id="seokit-geo-summary" name="seokit[geo_summary]" rows="2" class="seokit-textarea"
+                                  placeholder="用 1-2 句话直接概括本文核心结论或定义（最多 300 字）"><?php echo TextHelper::escHtml(
+                                      (string) ($meta['geo_summary'] ?? '')
+                                  ); ?></textarea>
+                    </div>
+                    <div class="seokit-field">
+                        <label for="seokit-geo-takeaways">核心结论要点 / Key Takeaways（可选，每行一条，最多 8 条）</label>
+                        <textarea id="seokit-geo-takeaways" name="seokit[geo_takeaways]" rows="3" class="seokit-textarea"
+                                  placeholder="例如：&#10;开启 FastCGI 缓存可将 TTFB 降至 2ms 内&#10;务必绕过登录态 Cookie 与后台路径"><?php echo TextHelper::escHtml(
+                                      (string) ($meta['geo_takeaways'] ?? '')
+                                  ); ?></textarea>
+                    </div>
                     <div class="seokit-analysis-box">
                         <div class="seokit-analysis-head">可读性与 GEO 引用度检查清单</div>
                         <div id="seokit-read-checks" class="seokit-checks-list"></div>

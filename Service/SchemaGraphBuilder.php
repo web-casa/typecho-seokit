@@ -291,6 +291,10 @@ final class SchemaGraphBuilder
                 if ($pageDesc !== '') {
                     $article['description'] = $pageDesc;
                 }
+                $abstract = TextHelper::trim((string) ($ctx['abstract'] ?? ''));
+                if ($abstract !== '') {
+                    $article['abstract'] = TextHelper::substr($abstract, 0, 300);
+                }
                 if ($imageUrl !== '') {
                     $article['image'] = [$imageUrl];
                 }

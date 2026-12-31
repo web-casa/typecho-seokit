@@ -31,7 +31,8 @@ final class WorkbenchContextBuilder
         'orphan_posts' => '零入链孤岛内容',
         'missing_img_alt' => '图片缺少 Alt 文本',
         'thin_content' => '薄内容风险（<150 字/词）',
-        'stale_cornerstone' => '基石长文超过 180 天未更新'
+        'stale_cornerstone' => '基石长文超过 180 天未更新',
+        'outdated_year_or_stale' => '标题含过期年份且超一年未更新'
     ];
 
     /**

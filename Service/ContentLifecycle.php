@@ -424,6 +424,8 @@ final class ContentLifecycle
             'text' => (string) ($row['text'] ?? ''),
             'focus_kw' => $focusKw,
             'is_cornerstone' => ConfigManager::toFlag($payload['is_cornerstone'] ?? 0),
+            'geo_summary' => (string) ($payload['geo_summary'] ?? ''),
+            'geo_takeaways' => (string) ($payload['geo_takeaways'] ?? ''),
             'site_url' => $resolver->siteUrl() ?? '',
             'kw_conflicts' => $conflicts,
             'default_title_template' => (string) ($config[$tplKey] ?? ''),

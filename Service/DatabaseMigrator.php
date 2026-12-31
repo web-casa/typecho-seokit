@@ -67,6 +67,8 @@ final class DatabaseMigrator
             if (!self::tablesExist($db)) {
                 self::migrate($db);
             } else {
+                $driver = self::normalizeDriver($db->getAdapterName());
+                self::ensureMetaColumns($db, $driver, $db->getPrefix() . self::TABLE_META);
                 self::$schemaChecked = true;
             }
         } catch (Throwable $e) {
@@ -153,6 +155,8 @@ final class DatabaseMigrator
                         `og_desc` varchar(500) NOT NULL DEFAULT '',
                         `og_image` varchar(500) NOT NULL DEFAULT '',
                         `twitter_card` varchar(32) NOT NULL DEFAULT '',
+                        `geo_summary` varchar(500) NOT NULL DEFAULT '',
+                        `geo_takeaways` varchar(1500) NOT NULL DEFAULT '',
                         `seo_score` tinyint NOT NULL DEFAULT -1,
                         `readability_score` tinyint NOT NULL DEFAULT -1,
                         `incoming_links` int unsigned NOT NULL DEFAULT 0,
@@ -240,6 +244,8 @@ final class DatabaseMigrator
                         \"og_desc\" varchar(500) NOT NULL DEFAULT '',
                         \"og_image\" varchar(500) NOT NULL DEFAULT '',
                         \"twitter_card\" varchar(32) NOT NULL DEFAULT '',
+                        \"geo_summary\" varchar(500) NOT NULL DEFAULT '',
+                        \"geo_takeaways\" varchar(1500) NOT NULL DEFAULT '',
                         \"seo_score\" smallint NOT NULL DEFAULT -1,
                         \"readability_score\" smallint NOT NULL DEFAULT -1,
                         \"incoming_links\" integer NOT NULL DEFAULT 0,
@@ -322,6 +328,8 @@ final class DatabaseMigrator
                         \"og_desc\" TEXT NOT NULL DEFAULT '',
                         \"og_image\" TEXT NOT NULL DEFAULT '',
                         \"twitter_card\" TEXT NOT NULL DEFAULT '',
+                        \"geo_summary\" TEXT NOT NULL DEFAULT '',
+                        \"geo_takeaways\" TEXT NOT NULL DEFAULT '',
                         \"seo_score\" INTEGER NOT NULL DEFAULT -1,
                         \"readability_score\" INTEGER NOT NULL DEFAULT -1,
                         \"incoming_links\" INTEGER NOT NULL DEFAULT 0,
@@ -422,6 +430,16 @@ final class DatabaseMigrator
             'twitter_card' => [
                 'mysql' => "varchar(32) NOT NULL DEFAULT ''",
                 'pgsql' => "varchar(32) NOT NULL DEFAULT ''",
+                'sqlite' => "TEXT NOT NULL DEFAULT ''"
+            ],
+            'geo_summary' => [
+                'mysql' => "varchar(500) NOT NULL DEFAULT ''",
+                'pgsql' => "varchar(500) NOT NULL DEFAULT ''",
+                'sqlite' => "TEXT NOT NULL DEFAULT ''"
+            ],
+            'geo_takeaways' => [
+                'mysql' => "varchar(1500) NOT NULL DEFAULT ''",
+                'pgsql' => "varchar(1500) NOT NULL DEFAULT ''",
                 'sqlite' => "TEXT NOT NULL DEFAULT ''"
             ]
         ];

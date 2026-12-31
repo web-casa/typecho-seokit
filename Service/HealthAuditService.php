@@ -31,19 +31,22 @@ final class HealthAuditService
         'noindex_public',
         'missing_img_alt',
         'thin_content',
-        'stale_cornerstone'
+        'stale_cornerstone',
+        'outdated_year_or_stale'
     ];
 
     /** @var int 180 days in seconds for cornerstone freshness warning */
     public const STALE_CORNERSTONE_SECONDS = 15552000;
+    /** @var int 365 days in seconds for outdated-year freshness warning */
+    public const OUTDATED_CONTENT_SECONDS = 31536000;
 
     public const SCAN_BATCH_SIZE = 300;
     public const SNAPSHOT_TTL_SECONDS = 900;
     public const STALE_SNAPSHOT_TTL_SECONDS = 604800;
     public const COLD_START_DEFER_THRESHOLD = 2000;
-    private const CACHE_NS_OVERVIEW = 'health_audit_ov_v1';
-    private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v1';
-    private const CACHE_NS_LINKS = 'health_audit_links_v1';
+    private const CACHE_NS_OVERVIEW = 'health_audit_ov_v2';
+    private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v2';
+    private const CACHE_NS_LINKS = 'health_audit_links_v2';
 
     /**
      * @return array{
@@ -153,6 +156,12 @@ final class HealthAuditService
                 'severity' => 'low',
                 'tab' => 'bulk',
                 'desc' => '建议复核时效数据与版本号以维持 AI 引用优势'
+            ],
+            'outdated_year_or_stale' => [
+                'label' => '标题含过期年份且超一年未更新',
+                'severity' => 'low',
+                'tab' => 'bulk',
+                'desc' => '标题含往年年份且超过 365 天未更新，建议复核时效性'
             ]
         ];
 
@@ -604,6 +613,11 @@ final class HealthAuditService
     private static function scanPublicDataset(Db $db, Options $options, int $now): array
     {
         $resolver = new TrustedUrlResolver($db, $options);
+        $config = ConfigManager::load($options);
+        $currentYear = (int) gmdate('Y', $now);
+        $siteName = is_string($options->title) ? $options->title : '';
+        $siteDesc = is_string($options->description) ? $options->description : '';
+        $sep = (string) ($config['titleSeparator'] ?? '-');
 
         $liveIncoming = [];
         try {
@@ -844,6 +858,28 @@ final class HealthAuditService
                     && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS
                 ) {
                     $issueMap['stale_cornerstone'][$cid] = $cid;
+                }
+
+                if ($lastMod > 0 && ($now - $lastMod) > self::OUTDATED_CONTENT_SECONDS) {
+                    $rawSeoTitle = TextHelper::trim((string) $meta['seo_title']);
+                    $titleForYear = $rawSeoTitle !== ''
+                        ? TemplateVars::render($rawSeoTitle, [
+                            'title' => (string) ($row['title'] ?? ''),
+                            'sitename' => $siteName,
+                            'sitedesc' => $siteDesc,
+                            'sep' => $sep,
+                            'current_year' => (string) $currentYear
+                        ])
+                        : (string) ($row['title'] ?? '');
+                    if (preg_match_all('/(?<!\d)(20\d{2})(?!\d)/', $titleForYear, $ym) > 0) {
+                        foreach ($ym[1] as $yStr) {
+                            $yr = (int) $yStr;
+                            if ($yr >= 2000 && $yr <= ($currentYear - 2)) {
+                                $issueMap['outdated_year_or_stale'][$cid] = $cid;
+                                break;
+                            }
+                        }
+                    }
                 }
 
                 $links = LinkGraphService::extractInternalLinks($rawText, $resolver);

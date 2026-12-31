@@ -268,6 +268,31 @@ final class LlmsTxtGenerator
         if ($author !== '') {
             $out[] = '> Author: ' . $author;
         }
+        $geoSummary = TextHelper::trim((string) ($meta['geo_summary'] ?? ''));
+        if ($geoSummary !== '') {
+            $out[] = '';
+            $out[] = '## TL;DR';
+            $out[] = '';
+            $out[] = $geoSummary;
+        }
+        $geoTakeaways = TextHelper::trim((string) ($meta['geo_takeaways'] ?? ''));
+        if ($geoTakeaways !== '') {
+            $bullets = [];
+            foreach (explode("\n", $geoTakeaways) as $tkLine) {
+                $tkClean = TextHelper::trim($tkLine);
+                if ($tkClean !== '') {
+                    $bullets[] = '- ' . $tkClean;
+                }
+            }
+            if ($bullets !== []) {
+                $out[] = '';
+                $out[] = '## Key Takeaways';
+                $out[] = '';
+                foreach ($bullets as $b) {
+                    $out[] = $b;
+                }
+            }
+        }
         $out[] = '';
         $out[] = TextHelper::trim($rawBody);
 
@@ -279,6 +304,10 @@ final class LlmsTxtGenerator
      */
     private static function entryDescription(array $meta, string $rawText): string
     {
+        $geoSummary = TextHelper::trim((string) ($meta['geo_summary'] ?? ''));
+        if ($geoSummary !== '') {
+            return TextHelper::truncate($geoSummary, 140);
+        }
         $desc = TextHelper::trim((string) ($meta['seo_desc'] ?? ''));
         if ($desc !== '') {
             return TextHelper::truncate($desc, 120);

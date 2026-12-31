@@ -97,6 +97,7 @@ final class SynergyDetector
 
         $themeName = is_string($options->theme) ? $options->theme : '';
         $themeHeaderOk = self::checkThemeCallsHeader($options);
+        $themeEscaping = self::inspectThemeEscaping($options);
         $siteUrl = is_string($options->siteUrl) ? $options->siteUrl : '';
         $isHttps = strpos(strtolower($siteUrl), 'https://') === 0;
         $rewriteOn = (int) $options->rewrite === 1;
@@ -155,6 +156,7 @@ final class SynergyDetector
             'capabilities' => $capabilities,
             'themeName' => $themeName,
             'themeHeaderOk' => $themeHeaderOk,
+            'themeEscaping' => $themeEscaping,
             'physicalRobotsExists' => $physicalRobots,
             'physicalSitemapExists' => $physicalSitemap,
             'routeConflicts' => $routeConflicts,
@@ -185,6 +187,90 @@ final class SynergyDetector
             }
         } catch (Throwable $e) {
             return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Scan active theme PHP templates for direct unescaped ->title() or ->fields->*() calls.
+     *
+     * @return array{ok: bool, unescapedFiles: array<int, string>}
+     */
+    public static function inspectThemeEscaping(?Options $options = null): array
+    {
+        $options = $options ?? Options::alloc();
+        $theme = is_string($options->theme) ? $options->theme : '';
+        if ($theme === '') {
+            return ['ok' => true, 'unescapedFiles' => []];
+        }
+
+        $files = ['header.php', 'index.php', 'post.php', 'page.php', 'archive.php', 'functions.php'];
+        $unescaped = [];
+        foreach ($files as $file) {
+            try {
+                $path = $options->themeFile($theme, $file);
+                if (!is_file($path)) {
+                    continue;
+                }
+                $code = @file_get_contents($path);
+                if (is_string($code) && self::scanTemplateForUnescapedOutput($code)) {
+                    $unescaped[] = $file;
+                }
+            } catch (Throwable $e) {
+                continue;
+            }
+        }
+
+        return ['ok' => $unescaped === [], 'unescapedFiles' => $unescaped];
+    }
+
+    /**
+     * Token-based scan ignoring PHP comments & whitespace so docblocks and safe property escaping do not false-positive.
+     */
+    public static function scanTemplateForUnescapedOutput(string $phpCode): bool
+    {
+        if (strpos($phpCode, '->') === false) {
+            return false;
+        }
+        $tokens = [];
+        foreach (token_get_all($phpCode) as $tok) {
+            if (is_array($tok)) {
+                $id = $tok[0];
+                if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT) {
+                    continue;
+                }
+            }
+            $tokens[] = $tok;
+        }
+
+        $count = count($tokens);
+        for ($i = 0; $i < $count; $i++) {
+            if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_OBJECT_OPERATOR) {
+                continue;
+            }
+            if (
+                ($i + 2) < $count
+                && is_array($tokens[$i + 1])
+                && $tokens[$i + 1][0] === T_STRING
+                && $tokens[$i + 2] === '('
+                && strtolower($tokens[$i + 1][1]) === 'title'
+            ) {
+                return true;
+            }
+            if (
+                ($i + 4) < $count
+                && is_array($tokens[$i + 1])
+                && $tokens[$i + 1][0] === T_STRING
+                && strtolower($tokens[$i + 1][1]) === 'fields'
+                && is_array($tokens[$i + 2])
+                && $tokens[$i + 2][0] === T_OBJECT_OPERATOR
+                && is_array($tokens[$i + 3])
+                && $tokens[$i + 3][0] === T_STRING
+                && $tokens[$i + 4] === '('
+            ) {
+                return true;
+            }
         }
 
         return false;

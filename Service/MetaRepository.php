@@ -44,6 +44,8 @@ final class MetaRepository
             'og_desc' => '',
             'og_image' => '',
             'twitter_card' => '',
+            'geo_summary' => '',
+            'geo_takeaways' => '',
             'seo_score' => -1,
             'readability_score' => -1,
             'incoming_links' => 0,
@@ -626,6 +628,16 @@ final class MetaRepository
             'twitter_card' => array_key_exists('twitter_card', $input)
                 ? self::sanitizeTwitterCard((string) $input['twitter_card'])
                 : (string) $base['twitter_card'],
+            'geo_summary' => array_key_exists('geo_summary', $input)
+                ? TextHelper::substr(
+                    TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['geo_summary'])),
+                    0,
+                    300
+                )
+                : (string) $base['geo_summary'],
+            'geo_takeaways' => array_key_exists('geo_takeaways', $input)
+                ? self::sanitizeTakeaways((string) $input['geo_takeaways'])
+                : (string) $base['geo_takeaways'],
             'seo_score' => array_key_exists('seo_score', $input)
                 ? max(-1, min(100, (int) $input['seo_score']))
                 : (int) $base['seo_score'],
@@ -669,6 +681,8 @@ final class MetaRepository
             'og_desc' => (string) ($row['og_desc'] ?? ''),
             'og_image' => (string) ($row['og_image'] ?? ''),
             'twitter_card' => (string) ($row['twitter_card'] ?? ''),
+            'geo_summary' => (string) ($row['geo_summary'] ?? ''),
+            'geo_takeaways' => (string) ($row['geo_takeaways'] ?? ''),
             'seo_score' => (int) ($row['seo_score'] ?? -1),
             'readability_score' => (int) ($row['readability_score'] ?? -1),
             'incoming_links' => (int) ($row['incoming_links'] ?? 0),
@@ -696,6 +710,29 @@ final class MetaRepository
         );
 
         return in_array($trimmed, $allowed, true) ? $trimmed : '';
+    }
+
+    public static function sanitizeTakeaways(string $raw): string
+    {
+        $clean = TextHelper::cleanUtf8($raw);
+        $rawLines = preg_split('/\r\n|\r|\n/', $clean);
+        if (!is_array($rawLines)) {
+            return '';
+        }
+        $items = [];
+        foreach ($rawLines as $line) {
+            $stripped = (string) preg_replace('/^(?:[-*+•·]\s+|\d+(?:[.)]\s+|、\s*))/u', '', TextHelper::trim($line));
+            $norm = TextHelper::substr(TextHelper::collapseWhitespace($stripped), 0, 140);
+            if ($norm === '') {
+                continue;
+            }
+            $items[] = $norm;
+            if (count($items) >= 8) {
+                break;
+            }
+        }
+
+        return TextHelper::substr(implode("\n", $items), 0, 1200);
     }
 
     private static function sanitizeTwitterCard(string $raw): string
