@@ -174,5 +174,24 @@
       "site_url": "https://example.com",
       "kw_conflicts": 0
     }
+  },
+  {
+    "name": "single_pass_entity_mailto_tel_and_fullwidth_space",
+    "input": {
+      "title": "标题　副标题 %%sitename%%",
+      "seo_title": "",
+      "seo_desc": "测试 &amp;#66; 单次解码、&euro; &sup2; 实体及 mailto:/tel: 链接过滤。",
+      "slug": "entity-scheme-parity",
+      "text": "<!--markdown-->A&amp;#66; B &euro;10 m&sup2; 示例文本。联系我们 [邮件](mailto:hi@example.com) 或 [电话](tel:+8613800138000)。",
+      "focus_kw": "标题 副标题",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0,
+      "default_title_template": "%%title%% %%sep%% %%sitename%%",
+      "site_name": "ParityLab",
+      "site_desc": "",
+      "sep": "-",
+      "current_year": "2027"
+    }
   }
 ]

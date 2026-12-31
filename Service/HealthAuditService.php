@@ -41,12 +41,14 @@ final class HealthAuditService
     public const OUTDATED_CONTENT_SECONDS = 31536000;
 
     public const SCAN_BATCH_SIZE = 300;
+    public const LINKS_CHUNK_SIZE = 500;
     public const SNAPSHOT_TTL_SECONDS = 900;
     public const STALE_SNAPSHOT_TTL_SECONDS = 604800;
     public const COLD_START_DEFER_THRESHOLD = 2000;
     private const CACHE_NS_OVERVIEW = 'health_audit_ov_v2';
     private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v2';
-    private const CACHE_NS_LINKS = 'health_audit_links_v2';
+    private const CACHE_NS_LINKS_META = 'health_audit_links_meta_v2';
+    private const CACHE_NS_LINKS_CHUNK = 'health_audit_links_c_v2';
 
     /**
      * @return array{
@@ -217,22 +219,31 @@ final class HealthAuditService
         $cutoff = $now ?? time();
         $base = PublicCache::buildFingerprint($db, ConfigManager::load($options), 'health_audit', $cutoff);
 
-        $redirSig = '0:0:0:0';
+        $redirSig = '0';
         try {
-            $rRow = $db->fetchRow($db->select([
-                'COUNT(*)' => 'cnt',
-                'MAX(id)' => 'max_id',
-                'SUM(status_code)' => 'code_sum',
-                'SUM(LENGTH(target_url))' => 'tgt_len'
-            ])->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where('enabled = ?', 1));
-            if (is_array($rRow)) {
-                $redirSig = implode(':', [
-                    (string) (int) ($rRow['cnt'] ?? 0),
-                    (string) (int) ($rRow['max_id'] ?? 0),
-                    (string) (int) ($rRow['code_sum'] ?? 0),
-                    (string) (int) ($rRow['tgt_len'] ?? 0)
-                ]);
+            $rRows = $db->fetchAll(
+                $db
+                    ->select('id', 'source_path', 'match_type', 'target_url', 'status_code')
+                    ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                    ->where('enabled = ?', 1)
+                    ->order('id', Db::SORT_ASC)
+            );
+            $ctx = hash_init('sha256');
+            foreach ($rRows as $rRow) {
+                if (is_array($rRow)) {
+                    hash_update(
+                        $ctx,
+                        (string) json_encode([
+                            (int) ($rRow['id'] ?? 0),
+                            (string) ($rRow['source_path'] ?? ''),
+                            (string) ($rRow['match_type'] ?? ''),
+                            (string) ($rRow['target_url'] ?? ''),
+                            (int) ($rRow['status_code'] ?? 0)
+                        ])
+                    );
+                }
             }
+            $redirSig = hash_final($ctx);
         } catch (Throwable $e) {
             $redirSig = 'err';
         }
@@ -248,44 +259,58 @@ final class HealthAuditService
             $linkSig = 'err';
         }
 
-        $fieldSig = '0:0:0';
+        $fieldSig = '0';
         try {
-            $fRow = $db->fetchRow($db->select([
-                'COUNT(*)' => 'cnt',
-                'SUM(int_value)' => 'int_sum',
-                'SUM(LENGTH(str_value))' => 'str_len'
-            ])->from('table.fields')->where('name IN ?', [
-                'canonical',
-                'noindex',
-                'robots',
-                'sitemap_exclude',
-                'og_image'
-            ]));
-            if (is_array($fRow)) {
-                $fieldSig = implode(':', [
-                    (string) (int) ($fRow['cnt'] ?? 0),
-                    (string) (int) ($fRow['int_sum'] ?? 0),
-                    (string) (int) ($fRow['str_len'] ?? 0)
-                ]);
+            $fRows = $db->fetchAll(
+                $db
+                    ->select('cid', 'name', 'str_value', 'int_value')
+                    ->from('table.fields')
+                    ->where('name IN ?', [
+                        'canonical',
+                        'noindex',
+                        'robots',
+                        'sitemap_exclude',
+                        'og_image'
+                    ])
+                    ->order('cid', Db::SORT_ASC)
+                    ->order('name', Db::SORT_ASC)
+            );
+            $fCtx = hash_init('sha256');
+            foreach ($fRows as $fRow) {
+                if (is_array($fRow)) {
+                    hash_update(
+                        $fCtx,
+                        (string) json_encode([
+                            (int) ($fRow['cid'] ?? 0),
+                            (string) ($fRow['name'] ?? ''),
+                            (string) ($fRow['str_value'] ?? ''),
+                            (int) ($fRow['int_value'] ?? 0)
+                        ])
+                    );
+                }
             }
+            $fieldSig = hash_final($fCtx);
         } catch (Throwable $e) {
             $fieldSig = 'err';
         }
 
         $taxSig = '0:0';
         try {
-            $mRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'SUM(LENGTH(slug))' => 'slug_len'])->from(
-                'table.metas'
-            )->where('type = ?', 'category'));
+            $mRows = $db->fetchAll(
+                $db
+                    ->select('mid', 'slug')
+                    ->from('table.metas')
+                    ->where('type = ?', 'category')
+                    ->order('mid', Db::SORT_ASC)
+            );
+            $mCtx = hash_init('sha256');
+            foreach ($mRows as $mRow) {
+                if (is_array($mRow)) {
+                    hash_update($mCtx, (string) (int) ($mRow['mid'] ?? 0) . ':' . (string) ($mRow['slug'] ?? '') . '|');
+                }
+            }
             $relObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.relationships'));
-            $taxSig =
-                (
-                    is_array($mRow)
-                        ? (string) (int) ($mRow['cnt'] ?? 0) . ':' . (string) (int) ($mRow['slug_len'] ?? 0)
-                        : '0:0'
-                )
-                . ':'
-                . (is_object($relObj) ? (string) (int) $relObj->cnt : '0');
+            $taxSig = hash_final($mCtx) . ':' . (is_object($relObj) ? (string) (int) $relObj->cnt : '0');
         } catch (Throwable $e) {
             $taxSig = 'err';
         }
@@ -344,14 +369,16 @@ final class HealthAuditService
             }
         }
 
-        // Preserve stale-while-revalidate snapshot when content changed/expired on large sites.
+        // On large sites (>threshold), retain the last generated snapshot (file-only, 7-day TTL)
+        // with an explicit stale notice until an administrator triggers a manual refresh.
         if ($allowDeferColdStart && !$forceRefresh && $deferThreshold >= 0) {
             $totalPublic = self::countPublicContents($db, $now);
             if ($totalPublic > $deferThreshold) {
                 $staleRaw = PublicCache::get(
                     self::CACHE_NS_OVERVIEW_LATEST,
                     'latest',
-                    self::STALE_SNAPSHOT_TTL_SECONDS
+                    self::STALE_SNAPSHOT_TTL_SECONDS,
+                    true
                 );
                 if ($staleRaw !== null) {
                     $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
@@ -372,7 +399,12 @@ final class HealthAuditService
 
         $lock = PublicCache::acquireLock('health_audit_scan', !$forceRefresh);
         if ($lock === false) {
-            $staleRaw = PublicCache::get(self::CACHE_NS_OVERVIEW_LATEST, 'latest', self::STALE_SNAPSHOT_TTL_SECONDS);
+            $staleRaw = PublicCache::get(
+                self::CACHE_NS_OVERVIEW_LATEST,
+                'latest',
+                self::STALE_SNAPSHOT_TTL_SECONDS,
+                true
+            );
             if ($staleRaw !== null) {
                 $staleDecoded = self::decodeOverviewSnapshot($staleRaw);
                 unset($staleRaw);
@@ -385,6 +417,13 @@ final class HealthAuditService
                     return $staleDecoded;
                 }
             }
+
+            // Never run a duplicate un-locked scan when another process actively holds the scan lock.
+            $busySummary = self::buildDeferredSummary($db, $now, self::countPublicContents($db, $now));
+            $busySummary['stale'] = true;
+            $busySummary['cacheSaved'] = false;
+
+            return $busySummary;
         }
 
         try {
@@ -413,22 +452,19 @@ final class HealthAuditService
             $ovJson = json_encode($scanned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if (is_string($ovJson)) {
                 $ovSaved = PublicCache::put(self::CACHE_NS_OVERVIEW, $fingerprint, $ovJson, self::SNAPSHOT_TTL_SECONDS);
-                PublicCache::put(self::CACHE_NS_OVERVIEW_LATEST, 'latest', $ovJson, self::STALE_SNAPSHOT_TTL_SECONDS);
+                // Store 7-day fallback snapshot strictly in file cache so CacheKit flushGroup() never wipes it.
+                PublicCache::put(
+                    self::CACHE_NS_OVERVIEW_LATEST,
+                    'latest',
+                    $ovJson,
+                    self::STALE_SNAPSHOT_TTL_SECONDS,
+                    true
+                );
                 unset($ovJson);
             }
 
-            $linksSaved = false;
-            $linksJson = json_encode($linkIssues, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $linksSaved = self::storeChunkedLinkIssues($fingerprint, $linkIssues);
             unset($linkIssues);
-            if (is_string($linksJson)) {
-                $linksSaved = PublicCache::put(
-                    self::CACHE_NS_LINKS,
-                    $fingerprint,
-                    $linksJson,
-                    self::SNAPSHOT_TTL_SECONDS
-                );
-                unset($linksJson);
-            }
 
             $scanned['fromCache'] = false;
             $scanned['stale'] = false;
@@ -492,7 +528,10 @@ final class HealthAuditService
 
         $allMatches = [];
         if ($issue !== '') {
-            $dataset = self::loadOrBuildDataset($db, $options, $now, false, false);
+            $dataset = self::loadOrBuildDataset($db, $options, $now, false, true);
+            if ($dataset['deferred']) {
+                return ['total' => 0, 'rows' => []];
+            }
             $cids = $dataset['issueCids'][$issue] ?? [];
             if ($cids === []) {
                 return ['total' => 0, 'rows' => []];
@@ -551,36 +590,43 @@ final class HealthAuditService
         $queryLower = TextHelper::strtolower(TextHelper::trim($query));
 
         $fingerprint = self::buildAuditFingerprint($db, $options, $now);
-        $rawLinks = PublicCache::get(self::CACHE_NS_LINKS, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
-        $items = null;
-        if ($rawLinks !== null) {
-            $decoded = json_decode($rawLinks, true);
-            unset($rawLinks);
-            if (is_array($decoded)) {
-                /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $decoded */
-                $items = $decoded;
-            }
+        $paged = self::readChunkedLinkIssues($fingerprint, $queryLower, $page, $pageSize);
+        if ($paged !== null) {
+            return $paged;
         }
-        if ($items === null) {
-            self::loadOrBuildDataset($db, $options, $now, false, false);
-            $rawLinks = PublicCache::get(self::CACHE_NS_LINKS, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
-            if ($rawLinks !== null) {
-                $decoded = json_decode($rawLinks, true);
-                unset($rawLinks);
-                if (is_array($decoded)) {
-                    /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $decoded */
-                    $items = $decoded;
-                }
+
+        // Single scan fallback behind shared single-flight lock when link chunk cache is cold or unwritable.
+        $lock = PublicCache::acquireLock('health_audit_scan', true);
+        try {
+            $afterLock = self::readChunkedLinkIssues($fingerprint, $queryLower, $page, $pageSize);
+            if ($afterLock !== null) {
+                return $afterLock;
             }
-        }
-        if ($items === null) {
+
             $scanned = self::scanPublicDataset($db, $options, $now);
-            $items = $scanned['linkIssues'];
+            $allIssues = $scanned['linkIssues'];
+            unset($scanned['linkIssues']);
+
+            $ovJson = json_encode($scanned, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (is_string($ovJson)) {
+                PublicCache::put(self::CACHE_NS_OVERVIEW, $fingerprint, $ovJson, self::SNAPSHOT_TTL_SECONDS);
+                PublicCache::put(
+                    self::CACHE_NS_OVERVIEW_LATEST,
+                    'latest',
+                    $ovJson,
+                    self::STALE_SNAPSHOT_TTL_SECONDS,
+                    true
+                );
+                unset($ovJson);
+            }
+            self::storeChunkedLinkIssues($fingerprint, $allIssues);
+        } finally {
+            PublicCache::releaseLock($lock);
         }
 
         if ($queryLower !== '') {
             $filtered = [];
-            foreach ($items as $item) {
+            foreach ($allIssues as $item) {
                 $hay = TextHelper::strtolower(
                     $item['source_title'] . ' ' . $item['target_path'] . ' ' . $item['detail']
                 );
@@ -588,13 +634,150 @@ final class HealthAuditService
                     $filtered[] = $item;
                 }
             }
-            $items = $filtered;
+            $allIssues = $filtered;
         }
 
-        $total = count($items);
-        $slice = array_slice($items, ($page - 1) * $pageSize, $pageSize);
+        $total = count($allIssues);
+        $slice = array_slice($allIssues, ($page - 1) * $pageSize, $pageSize);
 
         return ['total' => $total, 'rows' => $slice];
+    }
+
+    /**
+     * Store link issues in bounded 500-row chunks so cached page reads never decode the entire array at once.
+     *
+     * @param array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $linkIssues
+     */
+    private static function storeChunkedLinkIssues(string $fingerprint, array $linkIssues): bool
+    {
+        $chunks = array_chunk($linkIssues, self::LINKS_CHUNK_SIZE);
+        $allOk = true;
+        foreach ($chunks as $idx => $chunk) {
+            $chunkJson = json_encode($chunk, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (!is_string($chunkJson)) {
+                $allOk = false;
+                continue;
+            }
+            $saved = PublicCache::put(
+                self::CACHE_NS_LINKS_CHUNK,
+                $fingerprint . ':c' . (string) $idx,
+                $chunkJson,
+                self::SNAPSHOT_TTL_SECONDS
+            );
+            unset($chunkJson);
+            if (!$saved) {
+                $allOk = false;
+            }
+        }
+        $metaJson = json_encode(['total' => count($linkIssues), 'chunks' => count($chunks)]);
+        if (!is_string($metaJson)) {
+            return false;
+        }
+        $metaSaved = PublicCache::put(self::CACHE_NS_LINKS_META, $fingerprint, $metaJson, self::SNAPSHOT_TTL_SECONDS);
+
+        return $allOk && $metaSaved;
+    }
+
+    /**
+     * Read only the chunks needed for the requested page (or stream-filter chunks when searching).
+     *
+     * @return array{total: int, rows: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>}|null
+     */
+    private static function readChunkedLinkIssues(
+        string $fingerprint,
+        string $queryLower,
+        int $page,
+        int $pageSize
+    ): ?array {
+        $metaRaw = PublicCache::get(self::CACHE_NS_LINKS_META, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+        if ($metaRaw === null) {
+            return null;
+        }
+        $meta = json_decode($metaRaw, true);
+        if (!is_array($meta) || !isset($meta['total'], $meta['chunks'])) {
+            return null;
+        }
+        $total = (int) $meta['total'];
+        $chunkCount = (int) $meta['chunks'];
+        if ($total === 0 || $chunkCount === 0) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        if ($queryLower === '') {
+            $offset = ($page - 1) * $pageSize;
+            if ($offset >= $total) {
+                return ['total' => $total, 'rows' => []];
+            }
+            $startChunk = intdiv($offset, self::LINKS_CHUNK_SIZE);
+            $endOffset = min($total - 1, $offset + $pageSize - 1);
+            $endChunk = intdiv($endOffset, self::LINKS_CHUNK_SIZE);
+            $slice = [];
+            for ($idx = $startChunk; $idx <= $endChunk; $idx++) {
+                $raw = PublicCache::get(
+                    self::CACHE_NS_LINKS_CHUNK,
+                    $fingerprint . ':c' . (string) $idx,
+                    self::SNAPSHOT_TTL_SECONDS
+                );
+                if ($raw === null) {
+                    return null;
+                }
+                $chunk = json_decode($raw, true);
+                unset($raw);
+                if (!is_array($chunk)) {
+                    return null;
+                }
+                $chunkBase = $idx * self::LINKS_CHUNK_SIZE;
+                $localStart = max(0, $offset - $chunkBase);
+                $localLen = min(count($chunk) - $localStart, $pageSize - count($slice));
+                for ($j = 0; $j < $localLen; $j++) {
+                    $row = $chunk[$localStart + $j];
+                    if (is_array($row)) {
+                        /** @var array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string} $row */
+                        $slice[] = $row;
+                    }
+                }
+                unset($chunk);
+            }
+
+            return ['total' => $total, 'rows' => $slice];
+        }
+
+        $matchedTotal = 0;
+        $offset = ($page - 1) * $pageSize;
+        $slice = [];
+        for ($idx = 0; $idx < $chunkCount; $idx++) {
+            $raw = PublicCache::get(
+                self::CACHE_NS_LINKS_CHUNK,
+                $fingerprint . ':c' . (string) $idx,
+                self::SNAPSHOT_TTL_SECONDS
+            );
+            if ($raw === null) {
+                return null;
+            }
+            $chunk = json_decode($raw, true);
+            unset($raw);
+            if (!is_array($chunk)) {
+                return null;
+            }
+            foreach ($chunk as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                /** @var array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string} $item */
+                $hay = TextHelper::strtolower(
+                    $item['source_title'] . ' ' . $item['target_path'] . ' ' . $item['detail']
+                );
+                if (strpos($hay, $queryLower) !== false) {
+                    if ($matchedTotal >= $offset && count($slice) < $pageSize) {
+                        $slice[] = $item;
+                    }
+                    $matchedTotal++;
+                }
+            }
+            unset($chunk);
+        }
+
+        return ['total' => $matchedTotal, 'rows' => $slice];
     }
 
     /**
@@ -862,15 +1045,15 @@ final class HealthAuditService
 
                 if ($lastMod > 0 && ($now - $lastMod) > self::OUTDATED_CONTENT_SECONDS) {
                     $rawSeoTitle = TextHelper::trim((string) $meta['seo_title']);
-                    $titleForYear = $rawSeoTitle !== ''
-                        ? TemplateVars::render($rawSeoTitle, [
-                            'title' => (string) ($row['title'] ?? ''),
-                            'sitename' => $siteName,
-                            'sitedesc' => $siteDesc,
-                            'sep' => $sep,
-                            'current_year' => (string) $currentYear
-                        ])
-                        : (string) ($row['title'] ?? '');
+                    $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
+                    $titleTpl = $rawSeoTitle !== '' ? $rawSeoTitle : (string) ($config[$tplKey] ?? '%%title%%');
+                    $titleForYear = TemplateVars::render($titleTpl, [
+                        'title' => (string) ($row['title'] ?? ''),
+                        'sitename' => $siteName,
+                        'sitedesc' => $siteDesc,
+                        'sep' => $sep,
+                        'current_year' => (string) $currentYear
+                    ]);
                     if (preg_match_all('/(?<!\d)(20\d{2})(?!\d)/', $titleForYear, $ym) > 0) {
                         foreach ($ym[1] as $yStr) {
                             $yr = (int) $yStr;

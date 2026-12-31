@@ -206,6 +206,10 @@ final class SchemaGraphBuilder
         if ($pageDesc !== '') {
             $webPage['description'] = $pageDesc;
         }
+        $abstract = TextHelper::trim((string) ($ctx['abstract'] ?? ''));
+        if ($archiveType === 'page' && $abstract !== '') {
+            $webPage['abstract'] = TextHelper::substr($abstract, 0, 300);
+        }
         if ($hasBreadcrumb) {
             $webPage['breadcrumb'] = ['@id' => $breadcrumbId];
         }
@@ -265,6 +269,9 @@ final class SchemaGraphBuilder
                 if ($pageDesc !== '') {
                     $node['description'] = $pageDesc;
                 }
+                if ($abstract !== '') {
+                    $node['abstract'] = TextHelper::substr($abstract, 0, 300);
+                }
                 if ($imageUrl !== '') {
                     $node['image'] = $imageUrl;
                 }
@@ -291,7 +298,6 @@ final class SchemaGraphBuilder
                 if ($pageDesc !== '') {
                     $article['description'] = $pageDesc;
                 }
-                $abstract = TextHelper::trim((string) ($ctx['abstract'] ?? ''));
                 if ($abstract !== '') {
                     $article['abstract'] = TextHelper::substr($abstract, 0, 300);
                 }

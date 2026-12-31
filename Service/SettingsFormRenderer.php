@@ -32,6 +32,7 @@ final class SettingsFormRenderer
         $uiMode = (string) $config['uiMode'];
         $activeAdvCount = ConfigManager::countActiveAdvanced($config);
         $synergy = SynergyDetector::inspect($config, $options);
+        $synergy['themeEscaping'] = SynergyDetector::inspectThemeEscaping($options);
         $cssUrl =
             rtrim((string) $options->pluginUrl, '/')
             . '/SEOKit/assets/admin.css?v='
@@ -86,15 +87,15 @@ final class SettingsFormRenderer
         $skLabel = $speedKitActive ? '✅ 已联动失效' : 'ℹ️ 未启用';
         $secLabel = $securityKitActive ? '✅ 已共存' : 'ℹ️ 未启用';
 
-        $themeEsc = is_array($synergy['themeEscaping'] ?? null)
+        $themeEsc = is_array($synergy['themeEscaping'])
             ? $synergy['themeEscaping']
             : ['ok' => true, 'unescapedFiles' => []];
         $themeEscFiles = is_array($themeEsc['unescapedFiles'] ?? null) ? $themeEsc['unescapedFiles'] : [];
         $themeEscLabel = (bool) ($themeEsc['ok'] ?? true)
-            ? '✅ 已转义'
-            : '⚠️ 检测到 '
+            ? '✅ 未检出直接方法输出（启发式：6 个核心模板）'
+            : '⚠️ 启发式检出 '
             . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
-            . ' 直接调用 ->title()/->fields->*()，建议改用 htmlspecialchars()';
+            . ' 含 ->title()/->fields->*() 调用，请确认已用 htmlspecialchars($this->title) 等方式转义';
 
         // Stylesheet & diagnostic synergy card
         $diagHtml =

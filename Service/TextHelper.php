@@ -91,9 +91,10 @@ final class TextHelper
 
     public static function collapseWhitespace(string $value): string
     {
-        $replaced = preg_replace('/\s+/u', ' ', $value);
+        $normalized = str_replace(["\xC2\xA0", "\xE3\x80\x80"], ' ', $value);
+        $replaced = preg_replace('/\s+/u', ' ', $normalized);
 
-        return self::trim(is_string($replaced) ? $replaced : $value);
+        return self::trim(is_string($replaced) ? $replaced : $normalized);
     }
 
     public static function escHtml(string $value): string

@@ -194,10 +194,10 @@ include 'menu.php';
                             当前主题：<strong><?php echo TextHelper::escHtml((string) $synergy['themeName']); ?></strong>
                             （<code>$this->header()</code> 调用：<?php echo $synergy['themeHeaderOk'] ? '✅ 正常' : '⚠️ 未检测到，依赖智能接管模式兜底'; ?>
                             · 模板转义：<?php echo !empty($themeEsc['ok'])
-                                ? '✅ 已转义'
-                                : '⚠️ 检测到 '
+                                ? '✅ 未检出直接方法输出（6 个核心模板）'
+                                : '⚠️ 启发式检出 '
                                     . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
-                                    . ' 直接调用 <code>-&gt;title()</code>/<code>-&gt;fields-&gt;*()</code>，建议改用 <code>htmlspecialchars($this-&gt;title)</code>'; ?>）
+                                    . ' 含 <code>-&gt;title()</code>/<code>-&gt;fields-&gt;*()</code> 调用，请确认外层已做转义'; ?>）
                             · 伪静态：<?php echo $synergy['rewriteOn'] ? '✅ 已开启' : '⚠️ 未开启'; ?>
                             · HTTPS：<?php echo $synergy['isHttps'] ? '✅ 已启用' : '⚠️ 未启用'; ?>
                         </p>

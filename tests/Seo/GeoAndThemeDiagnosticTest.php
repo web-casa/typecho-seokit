@@ -272,5 +272,144 @@ final class GeoAndThemeDiagnosticTest extends TypechoSqliteTestCase
         self::assertFalse(SynergyDetector::scanTemplateForUnescapedOutput(
             '<?php /** @see $this->fields->cover() */ echo "ok"; ?>'
         ));
+
+        // Schema.org abstract emitted on WebPage (page) and SoftwareApplication too.
+        $pageGraph = SchemaGraphBuilder::buildGraph([
+            'site_url' => 'https://example.com',
+            'page_url' => 'https://example.com/about/',
+            'archive_type' => 'page',
+            'title' => 'About',
+            'abstract' => 'Page GEO summary.'
+        ]);
+        $pageNode = null;
+        foreach ($pageGraph['@graph'] as $node) {
+            if (is_array($node) && ($node['@type'] ?? '') === 'WebPage') {
+                $pageNode = $node;
+            }
+        }
+        self::assertIsArray($pageNode);
+        self::assertSame('Page GEO summary.', $pageNode['abstract']);
+
+        $swGraph = SchemaGraphBuilder::buildGraph([
+            'site_url' => 'https://example.com',
+            'page_url' => 'https://example.com/app/',
+            'archive_type' => 'post',
+            'schema_type' => 'SoftwareApplication',
+            'title' => 'MyTool',
+            'abstract' => 'Software GEO summary.'
+        ]);
+        $swNode = null;
+        foreach ($swGraph['@graph'] as $node) {
+            if (is_array($node) && ($node['@type'] ?? '') === 'SoftwareApplication') {
+                $swNode = $node;
+            }
+        }
+        self::assertIsArray($swNode);
+        self::assertSame('Software GEO summary.', $swNode['abstract']);
+    }
+
+    public function testFinalReviewCacheLockRetentionFingerprintAndChunkedLinkIssues(): void
+    {
+        $options = $this->reloadOptions();
+        $now = 1767225600;
+        PublicCache::clearAll();
+
+        // 1. fileOnly snapshot survives bumpVersion() and clearAll(false) keeps .lock files intact.
+        self::assertTrue(PublicCache::put('health_audit_ov_latest_v2', 'latest', '{"ok":1}', 604800, true));
+        PublicCache::bumpVersion();
+        self::assertSame('{"ok":1}', PublicCache::get('health_audit_ov_latest_v2', 'latest', 604800, true));
+
+        $lock = PublicCache::acquireLock('health_audit_scan', false);
+        self::assertNotFalse($lock);
+        PublicCache::clearAll(false);
+        $lockProbe = PublicCache::acquireLock('health_audit_scan', false);
+        self::assertFalse($lockProbe);
+        PublicCache::releaseLock($lock);
+
+        // 2. Same-length string field change ('0' -> '1') invalidates audit fingerprint.
+        $cid = $this->insertContent([
+            'title' => '指纹等长变更测试',
+            'slug' => 'fp-same-len',
+            'status' => 'publish',
+            'created' => $now - 60,
+            'modified' => $now - 60,
+            'text' => '<!--markdown-->' . str_repeat('正文内容用于测试。', 20)
+        ]);
+        $this->db->query($this->db
+            ->insert('table.fields')
+            ->rows([
+                'cid' => $cid,
+                'name' => 'noindex',
+                'type' => 'str',
+                'str_value' => '0',
+                'int_value' => 0,
+                'float_value' => 0.0
+            ]), Db::WRITE);
+        $ov0 = HealthAuditService::computeOverview($this->db, $options, $now, true, false);
+        self::assertSame(1, $ov0['indexable']);
+        $this->db->query(
+            $this->db
+                ->update('table.fields')
+                ->rows(['str_value' => '1'])
+                ->where('cid = ? AND name = ?', $cid, 'noindex'),
+            Db::WRITE
+        );
+        $ov1 = HealthAuditService::computeOverview($this->db, $options, $now, false, false);
+        self::assertFalse($ov1['fromCache']);
+        self::assertSame(0, $ov1['indexable']);
+
+        // 3. Force refresh returns busy 409 without scanning when lock is held and no snapshot exists.
+        PublicCache::clearAll();
+        $held = PublicCache::acquireLock('health_audit_scan', false);
+        self::assertNotFalse($held);
+        try {
+            $busyRes = \TypechoPlugin\SEOKit\Service\AdminMaintenanceService::refreshHealthAudit($this->db, $options);
+            self::assertSame(409, $busyRes['status']);
+            self::assertFalse($busyRes['json']['ok']);
+        } finally {
+            PublicCache::releaseLock($held);
+        }
+
+        // 4. Chunked link issues paginate cleanly across LINKS_CHUNK_SIZE=500 boundary.
+        $links = [];
+        for ($i = 1; $i <= 512; $i++) {
+            $links[] = '[死链' . (string) $i . '](/missing-' . (string) $i . '.html)';
+        }
+        $cidLinks = $this->insertContent([
+            'title' => '多链接分页测试',
+            'slug' => 'many-links-test',
+            'status' => 'publish',
+            'created' => $now - 30,
+            'modified' => $now - 30,
+            'text' => '<!--markdown-->' . implode(' ', $links)
+        ]);
+        self::assertGreaterThan(0, $cidLinks);
+        PublicCache::clearAll();
+        $p26 = HealthAuditService::queryLinkIssues($this->db, $options, '', 26, 20, $now);
+        self::assertSame(512, $p26['total']);
+        self::assertCount(12, $p26['rows']);
+        $searchRes = HealthAuditService::queryLinkIssues($this->db, $options, 'missing-511', 1, 20, $now);
+        self::assertSame(1, $searchRes['total']);
+        self::assertSame('/missing-511.html', $searchRes['rows'][0]['target_path']);
+
+        // 5. Default title template without %%title%% prevents false positive on outdated_year_or_stale.
+        $this->seedDefaultOptions([
+            'plugin:SEOKit' => serialize(array_merge(ConfigManager::defaults(), [
+                'postTitleTemplate' => '%%sitename%% %%currentyear%%'
+            ]))
+        ]);
+        $optTpl = $this->reloadOptions();
+        $cidTplOld = $this->insertContent([
+            'title' => '2023 Guide',
+            'slug' => 'tpl-old-2023',
+            'status' => 'publish',
+            'created' => $now - (400 * 86400),
+            'modified' => $now - (400 * 86400),
+            'text' => '<!--markdown-->' . str_repeat('模板覆盖标题年份测试。', 20)
+        ]);
+        $ovTpl = HealthAuditService::computeOverview($this->db, $optTpl, $now, true, false);
+        self::assertNotContains($cidTplOld, $ovTpl['issueCids']['outdated_year_or_stale']);
+
+        PublicCache::clearAll();
     }
 }

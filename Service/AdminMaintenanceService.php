@@ -31,9 +31,10 @@ final class AdminMaintenanceService
     {
         $overview = HealthAuditService::computeOverview($db, $options, null, true, false);
         $saved = $overview['cacheSaved'];
-        $status = $overview['stale'] ? 409 : ($saved ? 200 : 500);
+        $busy = $overview['stale'] && !$saved;
+        $status = $busy ? 409 : ($saved ? 200 : 500);
         $json = [
-            'ok' => !$overview['stale'] && $saved,
+            'ok' => !$busy && $saved,
             'healthScore' => $overview['healthScore'],
             'totalPublic' => $overview['totalPublic'],
             'generatedAt' => $overview['generatedAt'],
@@ -42,7 +43,7 @@ final class AdminMaintenanceService
             'cacheBackend' => $overview['cacheBackend']
         ];
 
-        if ($overview['stale']) {
+        if ($busy) {
             return [
                 'status' => $status,
                 'json' => $json,

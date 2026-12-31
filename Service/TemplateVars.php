@@ -57,7 +57,7 @@ final class TemplateVars
         $quotedSep = preg_quote($sep, '/');
         $rendered = (string) preg_replace('/(?:\s*' . $quotedSep . '\s*){2,}/u', ' ' . $sep . ' ', $rendered);
         $rendered = (string) preg_replace('/^' . $quotedSep . '\s*/u', '', $rendered);
-        $rendered = (string) preg_replace('/\s*' . $quotedSep . '$/u', '', $rendered);
+        $rendered = (string) preg_replace('/\s*' . $quotedSep . '\s*$/u', '', $rendered);
 
         return TextHelper::collapseWhitespace($rendered);
     }

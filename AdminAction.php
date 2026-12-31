@@ -563,7 +563,6 @@ final class AdminAction extends Widget implements ActionInterface
             1
         );
         if ($res['ok']) {
-            PublicCache::bumpVersion();
             EcosystemBridge::purgeSpeedKitAll();
         }
         $this->redirectPanel(

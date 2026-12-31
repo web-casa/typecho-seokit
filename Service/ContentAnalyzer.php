@@ -86,9 +86,9 @@ final class ContentAnalyzer
      */
     public static function analyze(array $input): array
     {
-        $title = TextHelper::trim((string) ($input['title'] ?? ''));
-        $seoTitle = TextHelper::trim((string) ($input['seo_title'] ?? ''));
-        $seoDesc = TextHelper::trim((string) ($input['seo_desc'] ?? ''));
+        $title = TextHelper::collapseWhitespace((string) ($input['title'] ?? ''));
+        $seoTitle = TextHelper::collapseWhitespace((string) ($input['seo_title'] ?? ''));
+        $seoDesc = TextHelper::collapseWhitespace((string) ($input['seo_desc'] ?? ''));
         $slug = TextHelper::trim((string) ($input['slug'] ?? ''));
         $rawText = (string) ($input['text'] ?? '');
         $geoSummary = TextHelper::trim((string) ($input['geo_summary'] ?? ''));

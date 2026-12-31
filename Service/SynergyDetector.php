@@ -97,7 +97,6 @@ final class SynergyDetector
 
         $themeName = is_string($options->theme) ? $options->theme : '';
         $themeHeaderOk = self::checkThemeCallsHeader($options);
-        $themeEscaping = self::inspectThemeEscaping($options);
         $siteUrl = is_string($options->siteUrl) ? $options->siteUrl : '';
         $isHttps = strpos(strtolower($siteUrl), 'https://') === 0;
         $rewriteOn = (int) $options->rewrite === 1;
@@ -156,7 +155,6 @@ final class SynergyDetector
             'capabilities' => $capabilities,
             'themeName' => $themeName,
             'themeHeaderOk' => $themeHeaderOk,
-            'themeEscaping' => $themeEscaping,
             'physicalRobotsExists' => $physicalRobots,
             'physicalSitemapExists' => $physicalSitemap,
             'routeConflicts' => $routeConflicts,
@@ -245,8 +243,15 @@ final class SynergyDetector
         }
 
         $count = count($tokens);
+        $isObjOp = static function (array $tok): bool {
+            return (
+                isset($tok[0])
+                && is_int($tok[0])
+                && ($tok[0] === T_OBJECT_OPERATOR || token_name($tok[0]) === 'T_NULLSAFE_OBJECT_OPERATOR')
+            );
+        };
         for ($i = 0; $i < $count; $i++) {
-            if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_OBJECT_OPERATOR) {
+            if (!is_array($tokens[$i]) || !$isObjOp($tokens[$i])) {
                 continue;
             }
             if (
@@ -264,7 +269,7 @@ final class SynergyDetector
                 && $tokens[$i + 1][0] === T_STRING
                 && strtolower($tokens[$i + 1][1]) === 'fields'
                 && is_array($tokens[$i + 2])
-                && $tokens[$i + 2][0] === T_OBJECT_OPERATOR
+                && $isObjOp($tokens[$i + 2])
                 && is_array($tokens[$i + 3])
                 && $tokens[$i + 3][0] === T_STRING
                 && $tokens[$i + 4] === '('

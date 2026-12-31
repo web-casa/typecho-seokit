@@ -178,7 +178,14 @@ final class ContentLifecycle
 
             $seokitPayload = self::extractSeokitPostPayload();
             if ($seokitPayload !== null) {
-                $enriched = self::enrichWithScores($db, $options, $seokitPayload, $row, $cid, $objectType === 'page');
+                $enriched = self::enrichWithScores(
+                    $db,
+                    $options,
+                    $seokitPayload,
+                    $row,
+                    $cid,
+                    in_array($realType, ['page', 'page_draft'], true)
+                );
                 MetaRepository::upsert($db, $objectType, $cid, $enriched);
 
                 if (!$isDraftRow) {

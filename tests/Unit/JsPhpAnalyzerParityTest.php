@@ -6,6 +6,8 @@ namespace TypechoPlugin\SEOKit\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
+use TypechoPlugin\SEOKit\Service\TemplateVars;
+use TypechoPlugin\SEOKit\Service\TextHelper;
 
 final class JsPhpAnalyzerParityTest extends TestCase
 {
@@ -58,6 +60,40 @@ final class JsPhpAnalyzerParityTest extends TestCase
             $name = $case['name'];
             $phpRes = ContentAnalyzer::analyze($case['input']);
             $jsRes = $jsResults[$idx]['result'];
+
+            $inp = $case['input'];
+            $rawTitle = TextHelper::collapseWhitespace((string) ($inp['title'] ?? ''));
+            $rawSeoTitle = TextHelper::collapseWhitespace((string) ($inp['seo_title'] ?? ''));
+            $defaultTpl = TextHelper::trim((string) ($inp['default_title_template'] ?? ''));
+            if ($defaultTpl === '' && strpos($rawSeoTitle, '%%') === false) {
+                $expectedTitle = $rawSeoTitle !== '' ? $rawSeoTitle : $rawTitle;
+            } else {
+                $tpl = $rawSeoTitle !== '' ? $rawSeoTitle : $defaultTpl;
+                $sep = TextHelper::trim((string) ($inp['sep'] ?? '-'));
+                $expectedTitle = TemplateVars::render($tpl, [
+                    'title' => $rawTitle,
+                    'sitename' => (string) ($inp['site_name'] ?? ''),
+                    'sitedesc' => (string) ($inp['site_desc'] ?? ''),
+                    'sep' => $sep !== '' ? $sep : '-',
+                    'current_year' => TextHelper::trim((string) ($inp['current_year'] ?? ''))
+                ]);
+            }
+            $expectedTitlePx = TextHelper::estimateSerpPixelWidth($expectedTitle, true);
+            $expectedDescPx = TextHelper::estimateSerpPixelWidth(
+                TextHelper::collapseWhitespace((string) ($inp['seo_desc'] ?? '')),
+                false
+            );
+            self::assertSame(
+                $expectedTitle,
+                (string) ($jsRes['effectiveTitle'] ?? ''),
+                sprintf('[%s] effectiveTitle mismatch', $name)
+            );
+            self::assertSame(
+                $expectedTitlePx,
+                (int) ($jsRes['titlePx'] ?? -1),
+                sprintf('[%s] titlePx mismatch', $name)
+            );
+            self::assertSame($expectedDescPx, (int) ($jsRes['descPx'] ?? -1), sprintf('[%s] descPx mismatch', $name));
 
             self::assertSame(
                 $phpRes['wordCount'],

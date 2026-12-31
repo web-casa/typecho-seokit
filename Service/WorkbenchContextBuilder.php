@@ -95,15 +95,23 @@ final class WorkbenchContextBuilder
     {
         $overview = HealthAuditService::computeOverview($db, $options, null, false, true);
         $synergy = SynergyDetector::inspect($config, $options);
+        $synergy['themeEscaping'] = SynergyDetector::inspectThemeEscaping($options);
         $healthBucket = $overview['deferred']
             ? 'warn'
             : ($overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad'));
         $lastScanLabel = $overview['generatedAt'] > 0
             ? TextHelper::formatW3cDatetime((int) $overview['generatedAt'], (int) $options->timezone)
             : '尚未生成快照';
-        $cacheModeLabel = $overview['deferred']
-            ? '冷启动待扫描'
-            : ($overview['stale'] ? '旧快照（待重新体检）' : ($overview['fromCache'] ? '快照命中' : '实时生成'))
+        $cacheModeLabel =
+            (
+                $overview['deferred']
+                    ? '冷启动待扫描'
+                    : (
+                        $overview['stale']
+                            ? '旧快照（待手动重新体检）'
+                            : ($overview['fromCache'] ? '快照命中' : '实时生成')
+                    )
+            )
             . ' · '
             . $overview['cacheBackend'];
 

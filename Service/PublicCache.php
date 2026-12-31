@@ -47,7 +47,16 @@ final class PublicCache
                     if ($file === '.' || $file === '..') {
                         continue;
                     }
-                    if (!$removeDir && ($file === 'version.txt' || $file === '.htaccess' || $file === 'index.php')) {
+                    if (
+                        $removeDir === false
+                        && (
+                            $file === 'version.txt'
+                            || $file === '.htaccess'
+                            || $file === 'index.php'
+                            || substr($file, -5) === '.lock'
+                            || strpos($file, '.tmp.') !== false
+                        )
+                    ) {
                         continue;
                     }
                     $full = $dir . '/' . $file;
@@ -169,8 +178,9 @@ final class PublicCache
 
     /**
      * Non-blocking read from CacheKit (if available) with file-cache fallback for oversized objects.
+     * Set $fileOnly=true for long-lived fallback snapshots that must survive CacheKit flushGroup().
      */
-    public static function get(string $namespace, string $fingerprint, int $ttlSeconds): ?string
+    public static function get(string $namespace, string $fingerprint, int $ttlSeconds, bool $fileOnly = false): ?string
     {
         if ($ttlSeconds <= 0) {
             return null;
@@ -178,7 +188,7 @@ final class PublicCache
 
         $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
         $ckKey = $safeNs . ':' . $fingerprint;
-        if (EcosystemBridge::isCacheKitAvailable()) {
+        if (!$fileOnly && EcosystemBridge::isCacheKitAvailable()) {
             $ckHit = false;
             $ckVal = EcosystemBridge::cacheGet($ckKey, $ckHit);
             if ($ckHit === true && $ckVal !== null) {
@@ -194,16 +204,22 @@ final class PublicCache
     /**
      * Write payload into CacheKit (if available), transparently falling back to protected
      * file cache when CacheKit rejects oversized payloads (e.g. >4 MiB) or is unavailable.
+     * Set $fileOnly=true for long-lived fallback snapshots that must survive CacheKit flushGroup().
      */
-    public static function put(string $namespace, string $fingerprint, string $body, int $ttlSeconds): bool
-    {
+    public static function put(
+        string $namespace,
+        string $fingerprint,
+        string $body,
+        int $ttlSeconds,
+        bool $fileOnly = false
+    ): bool {
         if ($ttlSeconds <= 0 || $body === '') {
             return false;
         }
 
         $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
         $ckKey = $safeNs . ':' . $fingerprint;
-        if (EcosystemBridge::isCacheKitAvailable()) {
+        if (!$fileOnly && EcosystemBridge::isCacheKitAvailable()) {
             if (EcosystemBridge::cacheSet($ckKey, $body, $ttlSeconds)) {
                 return true;
             }
@@ -213,7 +229,8 @@ final class PublicCache
         $dir = self::cacheDir();
         self::ensureDir($dir);
         $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
-        $payload = (string) json_encode(['ts' => time(), 'body' => $body]);
+        $now = time();
+        $payload = (string) json_encode(['ts' => $now, 'exp' => $now + $ttlSeconds, 'body' => $body]);
         $ok = self::writeFileAtomic($cacheFile, $payload);
         if (!$ok) {
             DiagnosticLogger::record('cache_put', '缓存文件写入失败：' . $safeNs);
@@ -299,7 +316,9 @@ final class PublicCache
 
         $dir = self::cacheDir();
         $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
-        $lockFile = $cacheFile . '.lock';
+        // Bounded 16-slot lock pool prevents per-fingerprint .lock file accumulation.
+        $slot = hexdec(substr(hash('sha256', $safeNs . '|' . $fingerprint), 0, 2)) % 16;
+        $lockFile = $dir . '/remember_' . (string) $slot . '.lock';
 
         $hit = self::readCacheFile($cacheFile, $ttlSeconds);
         if ($hit !== null) {
@@ -325,7 +344,8 @@ final class PublicCache
 
             $body = $generator();
             if ($body !== '') {
-                $payload = (string) json_encode(['ts' => time(), 'body' => $body]);
+                $now = time();
+                $payload = (string) json_encode(['ts' => $now, 'exp' => $now + $ttlSeconds, 'body' => $body]);
                 self::writeFileAtomic($cacheFile, $payload);
             }
 
@@ -397,7 +417,11 @@ final class PublicCache
         if (!is_array($decoded) || !isset($decoded['ts'], $decoded['body']) || !is_string($decoded['body'])) {
             return null;
         }
-        if ((time() - (int) $decoded['ts']) >= $ttlSeconds) {
+        if (isset($decoded['exp']) && is_numeric($decoded['exp'])) {
+            if (time() >= (int) $decoded['exp']) {
+                return null;
+            }
+        } elseif ((time() - (int) $decoded['ts']) >= $ttlSeconds) {
             return null;
         }
 
@@ -475,7 +499,9 @@ final class PublicCache
             if (!is_dir($dir) || is_link($dir)) {
                 return;
             }
-            $cutoff = time() - max(300, $maxAgeSeconds);
+            $now = time();
+            $cutoff = $now - max(300, $maxAgeSeconds);
+            $tmpCutoff = $now - 3600;
             $files = @scandir($dir);
             if (!is_array($files)) {
                 return;
@@ -488,16 +514,33 @@ final class PublicCache
                     || $file === '.htaccess'
                     || $file === 'index.php'
                     || substr($file, -5) === '.lock'
-                    || strpos($file, '.tmp.') !== false
                 ) {
                     continue;
                 }
                 $full = $dir . '/' . $file;
-                if (is_file($full) && !is_link($full)) {
-                    $mtime = @filemtime($full);
-                    if ($mtime !== false && $mtime < $cutoff) {
+                if (!is_file($full) || is_link($full)) {
+                    continue;
+                }
+                $mtime = @filemtime($full);
+                if (strpos($file, '.tmp.') !== false) {
+                    if ($mtime !== false && $mtime < $tmpCutoff) {
                         @unlink($full);
                     }
+                    continue;
+                }
+                // Respect each cache entry's embedded expiration so short-TTL writes never evict 7-day snapshots.
+                $raw = @file_get_contents($full);
+                if (is_string($raw) && $raw !== '') {
+                    $decoded = json_decode($raw, true);
+                    if (is_array($decoded) && isset($decoded['exp']) && is_numeric($decoded['exp'])) {
+                        if ($now >= (int) $decoded['exp']) {
+                            @unlink($full);
+                        }
+                        continue;
+                    }
+                }
+                if ($mtime !== false && $mtime < $cutoff) {
+                    @unlink($full);
                 }
             }
         } catch (Throwable $e) {

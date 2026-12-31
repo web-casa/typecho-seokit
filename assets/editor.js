@@ -18,6 +18,9 @@
 
   var NAMED_ENTITIES = {
     nbsp: ' ',
+    ensp: ' ',
+    emsp: ' ',
+    thinsp: ' ',
     quot: '"',
     apos: "'",
     lt: '<',
@@ -35,6 +38,7 @@
     trade: '\u2122',
     times: '\u00D7',
     divide: '\u00F7',
+    plusmn: '\u00B1',
     middot: '\u00B7',
     bull: '\u2022',
     laquo: '\u00AB',
@@ -42,26 +46,42 @@
     larr: '\u2190',
     rarr: '\u2192',
     uarr: '\u2191',
-    darr: '\u2193'
+    darr: '\u2193',
+    euro: '\u20AC',
+    pound: '\u00A3',
+    yen: '\u00A5',
+    cent: '\u00A2',
+    sect: '\u00A7',
+    para: '\u00B6',
+    deg: '\u00B0',
+    sup2: '\u00B2',
+    sup3: '\u00B3',
+    frac12: '\u00BD',
+    frac14: '\u00BC',
+    frac34: '\u00BE'
   };
 
   function decodeHtmlEntities(str) {
+    // Single-pass decode matches PHP html_entity_decode() so &amp;#66; is never double-decoded.
     return String(str || '')
-      .replace(/&([a-zA-Z]+);/g, function (full, name) {
-        var low = name.toLowerCase();
-        return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, low) ? NAMED_ENTITIES[low] : full;
+      .replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z][a-z0-9]*));/gi, function (full, dec, hex, name) {
+        if (dec !== undefined) {
+          var cp = parseInt(dec, 10);
+          if (cp === 160) return ' ';
+          return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
+        }
+        if (hex !== undefined) {
+          var hcp = parseInt(hex, 16);
+          if (hcp === 160) return ' ';
+          return hcp > 0 && hcp <= 0x10FFFF ? String.fromCodePoint(hcp) : '';
+        }
+        if (name !== undefined) {
+          var low = name.toLowerCase();
+          return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, low) ? NAMED_ENTITIES[low] : full;
+        }
+        return full;
       })
-      .replace(/&#(\d+);/g, function (_, dec) {
-        var cp = parseInt(dec, 10);
-        if (cp === 160) return ' ';
-        return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
-      })
-      .replace(/&#x([0-9a-f]+);/gi, function (_, hex) {
-        var cp = parseInt(hex, 16);
-        if (cp === 160) return ' ';
-        return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
-      })
-      .replace(/\u00A0/g, ' ');
+      .replace(/[\u00A0\u3000]/g, ' ');
   }
 
   function toPlain(raw) {
@@ -131,16 +151,16 @@
       '%%page%%': '',
       '%%currentyear%%': rawYear || String(new Date().getUTCFullYear())
     };
-    var out = String(tpl || '');
-    Object.keys(map).forEach(function (k) {
-      out = out.split(k).join(map[k]);
+    // Single-pass replacement matches PHP strtr() so literal tokens in title/sitename never double-expand.
+    var out = String(tpl || '').replace(/%%[a-z]+%%/g, function (tok) {
+      return Object.prototype.hasOwnProperty.call(map, tok) ? map[tok] : tok;
     });
     out = out.replace(/\s+/g, ' ').trim();
     // Collapse orphan separators identically to Service/TemplateVars.php.
     var qSep = escapeRegExp(sep);
-    out = out.replace(new RegExp('(?:\\s*' + qSep + '\\s*){2,}', 'g'), ' ' + sep + ' ');
+    out = out.replace(new RegExp('(?:\\s*' + qSep + '\\s*){2,}', 'g'), function () { return ' ' + sep + ' '; });
     out = out.replace(new RegExp('^' + qSep + '\\s*'), '');
-    out = out.replace(new RegExp('\\s*' + qSep + '$'), '');
+    out = out.replace(new RegExp('\\s*' + qSep + '\\s*$'), '');
     return out.replace(/\s+/g, ' ').trim();
   }
 
@@ -188,8 +208,12 @@
   function countLinks(raw, siteUrl) {
     var urls = [];
     var m;
-    var reMd = /(?<!!)\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
-    while ((m = reMd.exec(raw)) !== null) urls.push(m[1]);
+    // Avoid regex lookbehind (?<!!) so Safari < 16.4 parses editor.js cleanly, while still matching adjacent links.
+    var reMd = /\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
+    while ((m = reMd.exec(raw)) !== null) {
+      if (m.index > 0 && raw.charAt(m.index - 1) === '!') continue;
+      urls.push(m[1]);
+    }
     var reHtml = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
     while ((m = reHtml.exec(raw)) !== null) urls.push(m[1]);
     var siteHost = '';
@@ -202,6 +226,7 @@
       try {
         var parseTarget = u.indexOf('//') === 0 ? 'https:' + u : u;
         var h = new URL(parseTarget).hostname.toLowerCase();
+        if (!h) return;
         if (siteHost && h === siteHost) internal++;
         else external++;
       } catch (e) {}
