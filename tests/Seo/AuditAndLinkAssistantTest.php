@@ -392,4 +392,74 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         self::assertIsArray($extAfter);
         self::assertSame('https://partner.example/dest', $extAfter['target_url']);
     }
+
+    public function testHealthAuditSnapshotCachingInvalidationAndColdStartDefer(): void
+    {
+        $options = $this->seedDefaultOptions();
+        $now = 1767225600;
+        \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
+
+        $c1 = $this->insertContent([
+            'title' => '缓存测试文章一',
+            'slug' => 'cache-post-1',
+            'text' => str_repeat('这是足够长的中文测试内容用于体检快照缓存验证。', 12),
+            'status' => 'publish',
+            'created' => $now - 300,
+            'modified' => $now - 300
+        ]);
+        $c2 = $this->insertContent([
+            'title' => '缓存测试文章二',
+            'slug' => 'cache-post-2',
+            'text' => str_repeat('第二篇中文内容确保公开总数超过冷启动阈值。', 12),
+            'status' => 'publish',
+            'created' => $now - 200,
+            'modified' => $now - 200
+        ]);
+        $c3 = $this->insertContent([
+            'title' => '缓存测试文章三',
+            'slug' => 'cache-post-3',
+            'text' => str_repeat('第三篇中文内容确保冷启动延后分支触发。', 12),
+            'status' => 'publish',
+            'created' => $now - 100,
+            'modified' => $now - 100
+        ]);
+        MetaRepository::upsert($this->db, 'post', $c1, ['seo_score' => 88]);
+        MetaRepository::upsert($this->db, 'post', $c2, ['seo_score' => 60]);
+        MetaRepository::upsert($this->db, 'post', $c3, ['seo_score' => 30]);
+
+        // Cold-start defer triggers before any snapshot exists when totalPublic > threshold.
+        $deferred = HealthAuditService::computeOverview($this->db, $options, $now, false, true, 2);
+        self::assertTrue($deferred['deferred']);
+        self::assertFalse($deferred['fromCache']);
+        self::assertSame(3, $deferred['totalPublic']);
+        self::assertSame(1, $deferred['good']);
+        self::assertSame(1, $deferred['warn']);
+        self::assertSame(1, $deferred['bad']);
+        self::assertSame(0, $deferred['unscored']);
+        self::assertSame([], $deferred['issues']);
+
+        // Full scan builds snapshot; second read hits cache even when cold-start defer is enabled.
+        $first = HealthAuditService::computeOverview($this->db, $options, $now, false, false, 2);
+        self::assertFalse($first['deferred']);
+        self::assertFalse($first['fromCache']);
+        self::assertSame($now, $first['generatedAt']);
+
+        $second = HealthAuditService::computeOverview($this->db, $options, $now, false, true, 2);
+        self::assertFalse($second['deferred']);
+        self::assertTrue($second['fromCache']);
+        self::assertSame($first['healthScore'], $second['healthScore']);
+
+        // Adding a new redirect rule invalidates fingerprint automatically.
+        RedirectManager::saveRule($this->db, '/old-cache-link', 'exact', '/archives/' . $c1 . '/', 301);
+        $afterRedir = HealthAuditService::computeOverview($this->db, $options, $now, false, false, 2);
+        self::assertFalse($afterRedir['fromCache']);
+        self::assertSame(1, $afterRedir['redirects']);
+
+        // Explicit forceRefresh bypasses cache hit.
+        $forced = HealthAuditService::computeOverview($this->db, $options, $now + 5, true, false, 2);
+        self::assertFalse($forced['fromCache']);
+        self::assertSame($now + 5, $forced['generatedAt']);
+
+        \TypechoPlugin\SEOKit\Service\PublicCache::clearAll();
+    }
 }

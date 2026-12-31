@@ -37,6 +37,11 @@ final class HealthAuditService
     /** @var int 180 days in seconds for cornerstone freshness warning */
     public const STALE_CORNERSTONE_SECONDS = 15552000;
 
+    public const SCAN_BATCH_SIZE = 100;
+    public const SNAPSHOT_TTL_SECONDS = 900;
+    public const COLD_START_DEFER_THRESHOLD = 2000;
+    private const CACHE_NAMESPACE = 'health_audit_v1';
+
     /**
      * @return array{
      *   totalPublic: int,
@@ -49,14 +54,25 @@ final class HealthAuditService
      *   redirects: int,
      *   logs404: int,
      *   healthScore: int,
+     *   generatedAt: int,
+     *   fromCache: bool,
+     *   deferred: bool,
+     *   cacheBackend: string,
      *   issues: array<int, array{key: string, label: string, severity: string, count: int, tab: string, desc: string}>,
      *   issueCids: array<string, array<int, int>>
      * }
      */
-    public static function computeOverview(Db $db, Options $options, ?int $now = null): array
-    {
+    public static function computeOverview(
+        Db $db,
+        Options $options,
+        ?int $now = null,
+        bool $forceRefresh = false,
+        bool $allowDeferColdStart = false,
+        int $deferThreshold = self::COLD_START_DEFER_THRESHOLD
+    ): array {
         $now = $now ?? time();
-        $dataset = self::scanPublicDataset($db, $options, $now);
+        $dataset = self::loadOrBuildDataset($db, $options, $now, $forceRefresh, $allowDeferColdStart, $deferThreshold);
+        $cacheStatus = PublicCache::getStatus();
 
         $redirCntObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
         . DatabaseMigrator::TABLE_REDIRECTS));
@@ -166,10 +182,122 @@ final class HealthAuditService
             'orphans' => count($dataset['issueCids']['orphan_posts'] ?? []),
             'redirects' => $redirCnt,
             'logs404' => $log404Cnt,
-            'healthScore' => $healthScore,
-            'issues' => $issues,
+            'healthScore' => $dataset['deferred'] ? 0 : $healthScore,
+            'generatedAt' => $dataset['generatedAt'],
+            'fromCache' => $dataset['fromCache'],
+            'deferred' => $dataset['deferred'],
+            'cacheBackend' => $cacheStatus['backend'],
+            'issues' => $dataset['deferred'] ? [] : $issues,
             'issueCids' => $dataset['issueCids']
         ];
+    }
+
+    /**
+     * Build snapshot invalidation fingerprint spanning content, meta, redirects, links,
+     * shared custom fields, config, and explicit PublicCache version bumps.
+     */
+    public static function buildAuditFingerprint(Db $db, Options $options): string
+    {
+        $base = PublicCache::buildFingerprint($db, ConfigManager::load($options), 'health_audit');
+
+        $redirSig = '0:0';
+        try {
+            $rRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'MAX(id)' => 'max_id'])->from('table.'
+            . DatabaseMigrator::TABLE_REDIRECTS)->where('enabled = ?', 1));
+            if (is_array($rRow)) {
+                $redirSig = (string) (int) ($rRow['cnt'] ?? 0) . ':' . (string) (int) ($rRow['max_id'] ?? 0);
+            }
+        } catch (Throwable $e) {
+            $redirSig = 'err';
+        }
+
+        $linkSig = '0:0';
+        try {
+            $lRow = $db->fetchRow($db->select(['COUNT(*)' => 'cnt', 'MAX(id)' => 'max_id'])->from('table.'
+            . DatabaseMigrator::TABLE_LINKS));
+            if (is_array($lRow)) {
+                $linkSig = (string) (int) ($lRow['cnt'] ?? 0) . ':' . (string) (int) ($lRow['max_id'] ?? 0);
+            }
+        } catch (Throwable $e) {
+            $linkSig = 'err';
+        }
+
+        $fieldSig = '0';
+        try {
+            $fObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.fields')->where('name IN ?', [
+                'canonical',
+                'noindex',
+                'robots',
+                'sitemap_exclude',
+                'og_image'
+            ]));
+            $fieldSig = is_object($fObj) ? (string) (int) $fObj->cnt : '0';
+        } catch (Throwable $e) {
+            $fieldSig = 'err';
+        }
+
+        return hash('sha256', implode('|', [$base, $redirSig, $linkSig, $fieldSig]));
+    }
+
+    /**
+     * Load cached health audit snapshot or compute it in bounded cursor batches.
+     * When $allowDeferColdStart is true and public content exceeds $deferThreshold
+     * with no valid snapshot cached, returns a fast SQL-aggregated deferred summary.
+     *
+     * @return array{
+     *   totalPublic: int,
+     *   indexable: int,
+     *   good: int,
+     *   warn: int,
+     *   bad: int,
+     *   unscored: int,
+     *   issueCids: array<string, array<int, int>>,
+     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
+     *   generatedAt: int,
+     *   fromCache: bool,
+     *   deferred: bool
+     * }
+     */
+    public static function loadOrBuildDataset(
+        Db $db,
+        Options $options,
+        int $now,
+        bool $forceRefresh = false,
+        bool $allowDeferColdStart = false,
+        int $deferThreshold = self::COLD_START_DEFER_THRESHOLD
+    ): array {
+        $fingerprint = self::buildAuditFingerprint($db, $options);
+
+        if (!$forceRefresh) {
+            $cached = PublicCache::get(self::CACHE_NAMESPACE, $fingerprint, self::SNAPSHOT_TTL_SECONDS);
+            if ($cached !== null) {
+                $decoded = self::decodeSnapshot($cached);
+                if ($decoded !== null) {
+                    $decoded['fromCache'] = true;
+                    $decoded['deferred'] = false;
+
+                    return $decoded;
+                }
+            }
+        }
+
+        if ($allowDeferColdStart && !$forceRefresh && $deferThreshold >= 0) {
+            $totalPublic = self::countPublicContents($db, $now);
+            if ($totalPublic > $deferThreshold) {
+                return self::buildDeferredSummary($db, $now, $totalPublic);
+            }
+        }
+
+        $dataset = self::scanPublicDataset($db, $options, $now);
+        $encoded = json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (is_string($encoded)) {
+            PublicCache::put(self::CACHE_NAMESPACE, $fingerprint, $encoded, self::SNAPSHOT_TTL_SECONDS);
+        }
+
+        $dataset['fromCache'] = false;
+        $dataset['deferred'] = false;
+
+        return $dataset;
     }
 
     /**
@@ -223,7 +351,7 @@ final class HealthAuditService
 
         $allMatches = [];
         if ($issue !== '') {
-            $dataset = self::scanPublicDataset($db, $options, $now);
+            $dataset = self::loadOrBuildDataset($db, $options, $now, false, false);
             $cids = $dataset['issueCids'][$issue] ?? [];
             if ($cids === []) {
                 return ['total' => 0, 'rows' => []];
@@ -282,7 +410,7 @@ final class HealthAuditService
         $queryLower = TextHelper::strtolower(TextHelper::trim($query));
 
         $resolver = new TrustedUrlResolver($db, $options);
-        $dataset = self::scanPublicDataset($db, $options, $now);
+        $dataset = self::loadOrBuildDataset($db, $options, $now, false, false);
         $items = $dataset['linkIssues'];
 
         if ($queryLower !== '') {
@@ -314,6 +442,7 @@ final class HealthAuditService
      *   warn: int,
      *   bad: int,
      *   unscored: int,
+     *   generatedAt: int,
      *   issueCids: array<string, array<int, int>>,
      *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>
      * }
@@ -321,36 +450,6 @@ final class HealthAuditService
     private static function scanPublicDataset(Db $db, Options $options, int $now): array
     {
         $resolver = new TrustedUrlResolver($db, $options);
-        $rows = $db->fetchAll(
-            $db
-                ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
-                ->from('table.contents')
-                ->where('type IN ?', ['post', 'page'])
-                ->where('status = ?', 'publish')
-                ->where('created <= ?', $now)
-                ->where("(password IS NULL OR password = '')")
-                ->order('cid', Db::SORT_ASC)
-        );
-
-        $cids = [];
-        $postIds = [];
-        $pageIds = [];
-        foreach ($rows as $row) {
-            if (!is_array($row) || !isset($row['cid'])) {
-                continue;
-            }
-            $cid = (int) $row['cid'];
-            $cids[] = $cid;
-            if ((string) $row['type'] === 'page') {
-                $pageIds[] = $cid;
-            } else {
-                $postIds[] = $cid;
-            }
-        }
-
-        $postMetas = MetaRepository::findOrSeedManyByIds($db, 'post', $postIds);
-        $pageMetas = MetaRepository::findOrSeedManyByIds($db, 'page', $pageIds);
-        $fieldsMap = MetaRepository::loadContentFieldsMap($db, $cids);
 
         $liveIncoming = [];
         try {
@@ -367,25 +466,6 @@ final class HealthAuditService
             }
         } catch (Throwable $e) {
             $liveIncoming = [];
-        }
-
-        $catsByCid = [];
-        if ($cids !== []) {
-            foreach (array_chunk($cids, 500) as $chunk) {
-                $relRows = $db->fetchAll(
-                    $db
-                        ->select('r.cid', 'r.mid')
-                        ->from('table.relationships AS r')
-                        ->join('table.metas AS m', 'm.mid = r.mid')
-                        ->where('m.type = ?', 'category')
-                        ->where('r.cid IN ?', $chunk)
-                );
-                foreach ($relRows as $rel) {
-                    if (is_array($rel) && isset($rel['cid'], $rel['mid'])) {
-                        $catsByCid[(int) $rel['cid']][] = (int) $rel['mid'];
-                    }
-                }
-            }
         }
 
         $redirectExact = [];
@@ -423,6 +503,7 @@ final class HealthAuditService
             $redirectPrefix = [];
         }
 
+        $totalPublic = 0;
         $good = 0;
         $warn = 0;
         $bad = 0;
@@ -440,106 +521,176 @@ final class HealthAuditService
             $issueMap[$ik] = [];
         }
 
-        foreach ($rows as $row) {
-            if (!is_array($row) || !isset($row['cid'])) {
-                continue;
+        // Cursor-batched scan keeps peak memory bounded even on 10k-100k post sites.
+        $cursorCid = 0;
+        while (true) {
+            $rows = $db->fetchAll(
+                $db
+                    ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
+                    ->from('table.contents')
+                    ->where('type IN ?', ['post', 'page'])
+                    ->where('status = ?', 'publish')
+                    ->where('created <= ?', $now)
+                    ->where("(password IS NULL OR password = '')")
+                    ->where('cid > ?', $cursorCid)
+                    ->order('cid', Db::SORT_ASC)
+                    ->limit(self::SCAN_BATCH_SIZE)
+            );
+            $batchCount = count($rows);
+            if ($batchCount === 0) {
+                break;
             }
-            $cid = (int) $row['cid'];
-            $type = (string) $row['type'];
-            $meta = $type === 'page'
-                ? $pageMetas[$cid] ?? MetaRepository::emptyMeta('page', $cid)
-                : $postMetas[$cid] ?? MetaRepository::emptyMeta('post', $cid);
-            $fields = $fieldsMap[$cid] ?? [];
-            $selfUrl = $resolver->contentUrl($row, $catsByCid[$cid] ?? []) ?? '';
-            if ($selfUrl !== '') {
-                $localSelf = $resolver->toLocalPath($selfUrl);
-                if ($localSelf !== null) {
-                    $knownPublicPaths[$localSelf] = $cid;
+
+            $cids = [];
+            $postIds = [];
+            $pageIds = [];
+            foreach ($rows as $row) {
+                if (!is_array($row) || !isset($row['cid'])) {
+                    continue;
+                }
+                $cid = (int) $row['cid'];
+                if ($cid > $cursorCid) {
+                    $cursorCid = $cid;
+                }
+                $cids[] = $cid;
+                if ((string) $row['type'] === 'page') {
+                    $pageIds[] = $cid;
+                } else {
+                    $postIds[] = $cid;
+                }
+            }
+            if ($cids === []) {
+                break;
+            }
+
+            $postMetas = MetaRepository::findOrSeedManyByIds($db, 'post', $postIds);
+            $pageMetas = MetaRepository::findOrSeedManyByIds($db, 'page', $pageIds);
+            $fieldsMap = MetaRepository::loadContentFieldsMap($db, $cids);
+
+            $catsByCid = [];
+            foreach (array_chunk($cids, 500) as $chunk) {
+                $relRows = $db->fetchAll(
+                    $db
+                        ->select('r.cid', 'r.mid')
+                        ->from('table.relationships AS r')
+                        ->join('table.metas AS m', 'm.mid = r.mid')
+                        ->where('m.type = ?', 'category')
+                        ->where('r.cid IN ?', $chunk)
+                );
+                foreach ($relRows as $rel) {
+                    if (is_array($rel) && isset($rel['cid'], $rel['mid'])) {
+                        $catsByCid[(int) $rel['cid']][] = (int) $rel['mid'];
+                    }
                 }
             }
 
-            $score = (int) ($meta['seo_score'] ?? -1);
-            if ($score < 0) {
-                $unscored++;
-            } elseif ($score >= 75) {
-                $good++;
-            } elseif ($score >= 45) {
-                $warn++;
-            } else {
-                $bad++;
+            foreach ($rows as $row) {
+                if (!is_array($row) || !isset($row['cid'])) {
+                    continue;
+                }
+                $totalPublic++;
+                $cid = (int) $row['cid'];
+                $type = (string) $row['type'];
+                $meta = $type === 'page'
+                    ? $pageMetas[$cid] ?? MetaRepository::emptyMeta('page', $cid)
+                    : $postMetas[$cid] ?? MetaRepository::emptyMeta('post', $cid);
+                $fields = $fieldsMap[$cid] ?? [];
+                $selfUrl = $resolver->contentUrl($row, $catsByCid[$cid] ?? []) ?? '';
+                if ($selfUrl !== '') {
+                    $localSelf = $resolver->toLocalPath($selfUrl);
+                    if ($localSelf !== null) {
+                        $knownPublicPaths[$localSelf] = $cid;
+                    }
+                }
+
+                $score = (int) ($meta['seo_score'] ?? -1);
+                if ($score < 0) {
+                    $unscored++;
+                } elseif ($score >= 75) {
+                    $good++;
+                } elseif ($score >= 45) {
+                    $warn++;
+                } else {
+                    $bad++;
+                }
+
+                if (EligibilityPolicy::isSearchIndexable($row, $meta, $fields, $selfUrl, $now, $resolver)) {
+                    $indexable++;
+                }
+
+                $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace(
+                    TextHelper::trim((string) $meta['seo_title']) !== ''
+                        ? (string) $meta['seo_title']
+                        : (string) ($row['title'] ?? '')
+                ));
+                if ($effTitle !== '') {
+                    $titleGroups[$effTitle][] = $cid;
+                }
+
+                $seoDesc = TextHelper::trim((string) $meta['seo_desc']);
+                if ($seoDesc === '') {
+                    $issueMap['missing_desc'][$cid] = $cid;
+                } else {
+                    $descKey = TextHelper::strtolower(TextHelper::collapseWhitespace($seoDesc));
+                    $descGroups[$descKey][] = $cid;
+                }
+
+                $kw = TextHelper::strtolower(TextHelper::collapseWhitespace((string) $meta['focus_kw']));
+                if ($kw !== '') {
+                    $kwGroups[$kw][] = $cid;
+                }
+
+                if (($liveIncoming[$cid] ?? 0) === 0 && (int) ($meta['incoming_links'] ?? 0) === 0) {
+                    $issueMap['orphan_posts'][$cid] = $cid;
+                }
+
+                $metaNoindex = (int) ($meta['robots_noindex'] ?? 0);
+                if ($metaNoindex === 1 || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields)) {
+                    $issueMap['noindex_public'][$cid] = $cid;
+                }
+
+                $customCanonical = EligibilityPolicy::resolveEffectiveCanonical($meta, $fields);
+                if (
+                    $customCanonical !== ''
+                    && $selfUrl !== ''
+                    && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl)
+                ) {
+                    $issueMap['canonical_non_self'][$cid] = $cid;
+                }
+
+                $rawText = (string) ($row['text'] ?? '');
+                if (self::hasMissingImageAlt($rawText)) {
+                    $issueMap['missing_img_alt'][$cid] = $cid;
+                }
+
+                $plain = TextHelper::markdownToPlainText($rawText);
+                if (TextHelper::countContentUnits($plain) < 150) {
+                    $issueMap['thin_content'][$cid] = $cid;
+                }
+
+                $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
+                if (
+                    (int) ($meta['is_cornerstone'] ?? 0) === 1
+                    && $lastMod > 0
+                    && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS
+                ) {
+                    $issueMap['stale_cornerstone'][$cid] = $cid;
+                }
+
+                $links = LinkGraphService::extractInternalLinks($rawText, $resolver);
+                if ($links !== []) {
+                    $parsedLinks[] = [
+                        'cid' => $cid,
+                        'title' => (string) ($row['title'] ?? ''),
+                        'type' => $type,
+                        'links' => $links
+                    ];
+                }
             }
 
-            if (EligibilityPolicy::isSearchIndexable($row, $meta, $fields, $selfUrl, $now, $resolver)) {
-                $indexable++;
-            }
-
-            $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace(
-                TextHelper::trim((string) $meta['seo_title']) !== ''
-                    ? (string) $meta['seo_title']
-                    : (string) ($row['title'] ?? '')
-            ));
-            if ($effTitle !== '') {
-                $titleGroups[$effTitle][] = $cid;
-            }
-
-            $seoDesc = TextHelper::trim((string) $meta['seo_desc']);
-            if ($seoDesc === '') {
-                $issueMap['missing_desc'][$cid] = $cid;
-            } else {
-                $descKey = TextHelper::strtolower(TextHelper::collapseWhitespace($seoDesc));
-                $descGroups[$descKey][] = $cid;
-            }
-
-            $kw = TextHelper::strtolower(TextHelper::collapseWhitespace((string) $meta['focus_kw']));
-            if ($kw !== '') {
-                $kwGroups[$kw][] = $cid;
-            }
-
-            if (($liveIncoming[$cid] ?? 0) === 0 && (int) ($meta['incoming_links'] ?? 0) === 0) {
-                $issueMap['orphan_posts'][$cid] = $cid;
-            }
-
-            $metaNoindex = (int) ($meta['robots_noindex'] ?? 0);
-            if ($metaNoindex === 1 || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields)) {
-                $issueMap['noindex_public'][$cid] = $cid;
-            }
-
-            $customCanonical = EligibilityPolicy::resolveEffectiveCanonical($meta, $fields);
-            if (
-                $customCanonical !== ''
-                && $selfUrl !== ''
-                && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl)
-            ) {
-                $issueMap['canonical_non_self'][$cid] = $cid;
-            }
-
-            $rawText = (string) ($row['text'] ?? '');
-            if (self::hasMissingImageAlt($rawText)) {
-                $issueMap['missing_img_alt'][$cid] = $cid;
-            }
-
-            $plain = TextHelper::markdownToPlainText($rawText);
-            if (TextHelper::countContentUnits($plain) < 150) {
-                $issueMap['thin_content'][$cid] = $cid;
-            }
-
-            $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
-            if (
-                (int) ($meta['is_cornerstone'] ?? 0) === 1
-                && $lastMod > 0
-                && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS
-            ) {
-                $issueMap['stale_cornerstone'][$cid] = $cid;
-            }
-
-            $links = LinkGraphService::extractInternalLinks($rawText, $resolver);
-            if ($links !== []) {
-                $parsedLinks[] = [
-                    'cid' => $cid,
-                    'title' => (string) ($row['title'] ?? ''),
-                    'type' => $type,
-                    'links' => $links
-                ];
+            unset($rows, $postMetas, $pageMetas, $fieldsMap, $catsByCid);
+            if ($batchCount < self::SCAN_BATCH_SIZE) {
+                break;
             }
         }
 
@@ -618,12 +769,167 @@ final class HealthAuditService
         }
 
         return [
-            'totalPublic' => count($rows),
+            'totalPublic' => $totalPublic,
             'indexable' => $indexable,
             'good' => $good,
             'warn' => $warn,
             'bad' => $bad,
             'unscored' => $unscored,
+            'generatedAt' => $now,
+            'issueCids' => $issueCids,
+            'linkIssues' => $linkIssues
+        ];
+    }
+
+    private static function countPublicContents(Db $db, int $now): int
+    {
+        $obj = $db->fetchObject(
+            $db
+                ->select(['COUNT(*)' => 'cnt'])
+                ->from('table.contents')
+                ->where('type IN ?', ['post', 'page'])
+                ->where('status = ?', 'publish')
+                ->where('created <= ?', $now)
+                ->where("(password IS NULL OR password = '')")
+        );
+
+        return is_object($obj) ? (int) $obj->cnt : 0;
+    }
+
+    /**
+     * Pure-SQL score summary returned on cold start for very large sites so overview GET never stalls.
+     *
+     * @return array{
+     *   totalPublic: int,
+     *   indexable: int,
+     *   good: int,
+     *   warn: int,
+     *   bad: int,
+     *   unscored: int,
+     *   issueCids: array<string, array<int, int>>,
+     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
+     *   generatedAt: int,
+     *   fromCache: bool,
+     *   deferred: bool
+     * }
+     */
+    private static function buildDeferredSummary(Db $db, int $now, int $totalPublic): array
+    {
+        $countRange = static function (int $min, int $max) use ($db, $now): int {
+            try {
+                $obj = $db->fetchObject(
+                    $db
+                        ->select(['COUNT(*)' => 'cnt'])
+                        ->from('table.contents AS c')
+                        ->join(
+                            'table.' . DatabaseMigrator::TABLE_META . ' AS m',
+                            'm.object_type = c.type AND m.object_id = c.cid'
+                        )
+                        ->where('c.type IN ?', ['post', 'page'])
+                        ->where('c.status = ?', 'publish')
+                        ->where('c.created <= ?', $now)
+                        ->where("(c.password IS NULL OR c.password = '')")
+                        ->where('m.seo_score >= ?', $min)
+                        ->where('m.seo_score <= ?', $max)
+                );
+
+                return is_object($obj) ? (int) $obj->cnt : 0;
+            } catch (Throwable $e) {
+                return 0;
+            }
+        };
+
+        $good = $countRange(75, 100);
+        $warn = $countRange(45, 74);
+        $bad = $countRange(0, 44);
+        $unscored = max(0, $totalPublic - $good - $warn - $bad);
+        $emptyIssues = [];
+        foreach (self::VALID_ISSUES as $ik) {
+            $emptyIssues[$ik] = [];
+        }
+
+        return [
+            'totalPublic' => $totalPublic,
+            'indexable' => 0,
+            'good' => $good,
+            'warn' => $warn,
+            'bad' => $bad,
+            'unscored' => $unscored,
+            'issueCids' => $emptyIssues,
+            'linkIssues' => [],
+            'generatedAt' => 0,
+            'fromCache' => false,
+            'deferred' => true
+        ];
+    }
+
+    /**
+     * @return array{
+     *   totalPublic: int,
+     *   indexable: int,
+     *   good: int,
+     *   warn: int,
+     *   bad: int,
+     *   unscored: int,
+     *   generatedAt: int,
+     *   issueCids: array<string, array<int, int>>,
+     *   linkIssues: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>
+     * }|null
+     */
+    private static function decodeSnapshot(string $json): ?array
+    {
+        $decoded = json_decode($json, true);
+        if (
+            !is_array($decoded)
+            || !isset(
+                $decoded['totalPublic'],
+                $decoded['indexable'],
+                $decoded['good'],
+                $decoded['warn'],
+                $decoded['bad'],
+                $decoded['unscored'],
+                $decoded['generatedAt'],
+                $decoded['issueCids'],
+                $decoded['linkIssues']
+            )
+            || !is_array($decoded['issueCids'])
+            || !is_array($decoded['linkIssues'])
+        ) {
+            return null;
+        }
+
+        /** @var array<string, array<int, int>> $issueCids */
+        $issueCids = [];
+        foreach (self::VALID_ISSUES as $ik) {
+            $rawList = $decoded['issueCids'][$ik] ?? [];
+            $issueCids[$ik] = is_array($rawList) ? array_values(array_map('intval', $rawList)) : [];
+        }
+
+        /** @var array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $linkIssues */
+        $linkIssues = [];
+        foreach ($decoded['linkIssues'] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $linkIssues[] = [
+                'source_cid' => (int) ($item['source_cid'] ?? 0),
+                'source_title' => (string) ($item['source_title'] ?? ''),
+                'source_type' => (string) ($item['source_type'] ?? 'post'),
+                'target_path' => (string) ($item['target_path'] ?? ''),
+                'anchor' => (string) ($item['anchor'] ?? ''),
+                'status' => (string) ($item['status'] ?? ''),
+                'detail' => (string) ($item['detail'] ?? '')
+            ];
+        }
+
+        return [
+            'totalPublic' => (int) $decoded['totalPublic'],
+            'indexable' => (int) $decoded['indexable'],
+            'good' => (int) $decoded['good'],
+            'warn' => (int) $decoded['warn'],
+            'bad' => (int) $decoded['bad'],
+            'unscored' => (int) $decoded['unscored'],
+            'generatedAt' => (int) $decoded['generatedAt'],
             'issueCids' => $issueCids,
             'linkIssues' => $linkIssues
         ];

@@ -106,16 +106,25 @@ include 'menu.php';
                     </div>
                 <?php elseif ($activeTab === 'overview'): ?>
                     <?php
-                    $overview = HealthAuditService::computeOverview($db, $options);
+                    $overview = HealthAuditService::computeOverview($db, $options, null, false, true);
                     $synergy = SynergyDetector::inspect($config, $options);
-                    $healthBucket = $overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad');
+                    $healthBucket = $overview['deferred']
+                        ? 'warn'
+                        : ($overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad'));
                     $chunkUrl = $security->getIndex('/action/seokit-admin?do=rebuild_index_chunk');
+                    $refreshAuditUrl = $security->getIndex('/action/seokit-admin?do=refresh_health_audit');
+                    $lastScanLabel = $overview['generatedAt'] > 0
+                        ? TextHelper::formatW3cDatetime((int) $overview['generatedAt'], (int) $options->timezone)
+                        : '尚未生成快照';
+                    $cacheModeLabel = $overview['deferred']
+                        ? '冷启动待扫描'
+                        : ($overview['fromCache'] ? '快照命中' : '实时生成') . ' · ' . $overview['cacheBackend'];
                     ?>
                     <div class="seokit-kpi-grid">
                         <div class="seokit-kpi-card">
                             <div class="seokit-kpi-label">公开内容 / SEO 优秀</div>
                             <div class="seokit-kpi-value"><?php echo (int) $overview['good']; ?> / <?php echo (int) $overview['totalPublic']; ?></div>
-                            <div class="seokit-field-note">可索引 <?php echo (int) $overview['indexable']; ?> 篇</div>
+                            <div class="seokit-field-note"><?php echo $overview['deferred'] ? '点击下方生成快照后统计可索引数' : '可索引 ' . (int) $overview['indexable'] . ' 篇'; ?></div>
                         </div>
                         <div class="seokit-kpi-card">
                             <div class="seokit-kpi-label">待改进 / 存在问题 / 待分析</div>
@@ -124,7 +133,7 @@ include 'menu.php';
                         </div>
                         <div class="seokit-kpi-card">
                             <div class="seokit-kpi-label">零入链孤岛内容</div>
-                            <div class="seokit-kpi-value"><?php echo (int) $overview['orphans']; ?></div>
+                            <div class="seokit-kpi-value"><?php echo $overview['deferred'] ? '—' : (int) $overview['orphans']; ?></div>
                             <div class="seokit-field-note"><a href="<?php echo TextHelper::escHtml($panelBase . '&tab=links&filter=orphans'); ?>">查看孤岛列表 →</a></div>
                         </div>
                         <div class="seokit-kpi-card">
@@ -138,12 +147,29 @@ include 'menu.php';
                         <div class="seokit-health-header">
                             <div>
                                 <h3 style="margin:0;">全站 SEO 健康度体检（11 项可下钻巡检）</h3>
-                                <span class="seokit-field-note">基于全部已公开内容实时扫描，点击任意问题即可下钻到对应内容并修复。</span>
+                                <span class="seokit-field-note">
+                                    上次体检：<?php echo TextHelper::escHtml($lastScanLabel); ?>
+                                    · <?php echo TextHelper::escHtml($cacheModeLabel); ?>（变更自动失效，游标分批防内存溢出）
+                                </span>
                             </div>
-                            <div class="seokit-health-score seokit-health-<?php echo TextHelper::escHtml($healthBucket); ?>">
-                                健康度 <strong class="seokit-tabular"><?php echo (int) $overview['healthScore']; ?></strong> / 100
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <div class="seokit-health-score seokit-health-<?php echo TextHelper::escHtml($healthBucket); ?>">
+                                    <?php if ($overview['deferred']): ?>
+                                        待生成快照
+                                    <?php else: ?>
+                                        健康度 <strong class="seokit-tabular"><?php echo (int) $overview['healthScore']; ?></strong> / 100
+                                    <?php endif; ?>
+                                </div>
+                                <form method="post" action="<?php echo TextHelper::escHtml($refreshAuditUrl); ?>" style="margin:0;">
+                                    <button type="submit" class="btn btn-s"><?php echo $overview['deferred'] ? '立即生成全站体检快照' : '立即重新体检'; ?></button>
+                                </form>
                             </div>
                         </div>
+                        <?php if ($overview['deferred']): ?>
+                            <div class="seokit-notice-banner" style="margin:12px 0 0;">
+                                检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无有效体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请点击右上角「立即生成全站体检快照」按 100 篇游标分批执行并写入缓存。
+                            </div>
+                        <?php else: ?>
                         <div class="typecho-table-wrap">
                             <table class="typecho-list-table">
                                 <thead><tr><th>检测项</th><th>级别</th><th>影响数量</th><th>说明</th><th>操作</th></tr></thead>
@@ -177,6 +203,7 @@ include 'menu.php';
                                 </tbody>
                             </table>
                         </div>
+                        <?php endif; ?>
                     </div>
 
                     <div class="seokit-card-box">

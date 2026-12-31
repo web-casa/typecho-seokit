@@ -15,6 +15,7 @@ use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
 use TypechoPlugin\SEOKit\Service\DiagnosticLogger;
 use TypechoPlugin\SEOKit\Service\EcosystemBridge;
 use TypechoPlugin\SEOKit\Service\EligibilityPolicy;
+use TypechoPlugin\SEOKit\Service\HealthAuditService;
 use TypechoPlugin\SEOKit\Service\InternalLinkRecommender;
 use TypechoPlugin\SEOKit\Service\LinkGraphService;
 use TypechoPlugin\SEOKit\Service\MetaRepository;
@@ -149,6 +150,10 @@ final class AdminAction extends Widget implements ActionInterface
             case 'clear_diag_logs':
                 $this->requireRole($user, 'administrator');
                 $this->handleClearDiagLogs();
+                break;
+            case 'refresh_health_audit':
+                $this->requireRole($user, 'editor');
+                $this->handleRefreshHealthAudit();
                 break;
             default:
                 $this->emitJson(400, ['ok' => false, 'error' => '未知操作类型。']);
@@ -639,6 +644,31 @@ final class AdminAction extends Widget implements ActionInterface
     {
         Db::get()->query(Db::get()->delete('table.' . DatabaseMigrator::TABLE_LOGS_404), Db::WRITE);
         $this->redirectPanel('redirects', '已清空 404 监控日志。', 'success');
+    }
+
+    private function handleRefreshHealthAudit(): void
+    {
+        $overview = HealthAuditService::computeOverview(Db::get(), Options::alloc(), null, true, false);
+        if ((string) ($this->request->get('format') ?? '') === 'json') {
+            $this->emitJson(200, [
+                'ok' => true,
+                'healthScore' => $overview['healthScore'],
+                'totalPublic' => $overview['totalPublic'],
+                'generatedAt' => $overview['generatedAt'],
+                'cacheBackend' => $overview['cacheBackend']
+            ]);
+
+            return;
+        }
+        $this->redirectPanel(
+            'overview',
+            sprintf(
+                '全站 SEO 体检已完成：共扫描 %d 篇公开内容，健康度 %d / 100。',
+                $overview['totalPublic'],
+                $overview['healthScore']
+            ),
+            'success'
+        );
     }
 
     private function handleRebuildIndex(): void

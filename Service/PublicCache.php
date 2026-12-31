@@ -168,6 +168,57 @@ final class PublicCache
     }
 
     /**
+     * Non-blocking read from CacheKit (if available) or protected file cache.
+     */
+    public static function get(string $namespace, string $fingerprint, int $ttlSeconds): ?string
+    {
+        if ($ttlSeconds <= 0) {
+            return null;
+        }
+
+        $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
+        $ckKey = $safeNs . ':' . $fingerprint;
+        if (EcosystemBridge::isCacheKitAvailable()) {
+            $ckHit = false;
+            $ckVal = EcosystemBridge::cacheGet($ckKey, $ckHit);
+
+            return $ckHit === true && $ckVal !== null ? $ckVal : null;
+        }
+
+        $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
+
+        return self::readCacheFile($cacheFile, $ttlSeconds);
+    }
+
+    /**
+     * Write payload into CacheKit (if available) or protected file cache atomically.
+     */
+    public static function put(string $namespace, string $fingerprint, string $body, int $ttlSeconds): void
+    {
+        if ($ttlSeconds <= 0 || $body === '') {
+            return;
+        }
+
+        $safeNs = (string) preg_replace('/[^a-zA-Z0-9_\-]/', '_', $namespace);
+        $ckKey = $safeNs . ':' . $fingerprint;
+        if (EcosystemBridge::isCacheKitAvailable()) {
+            EcosystemBridge::cacheSet($ckKey, $body, $ttlSeconds);
+
+            return;
+        }
+
+        $dir = self::cacheDir();
+        self::ensureDir($dir);
+        $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
+        $payload = (string) json_encode(['ts' => time(), 'body' => $body]);
+        self::writeFileAtomic($cacheFile, $payload);
+
+        if (random_int(1, 20) === 1) {
+            self::gc($dir, max($ttlSeconds * 2, 3600));
+        }
+    }
+
+    /**
      * @param callable(): string $generator
      */
     public static function remember(
@@ -197,8 +248,7 @@ final class PublicCache
         }
 
         $dir = self::cacheDir();
-        $key = hash('sha256', $safeNs . '|' . $fingerprint);
-        $cacheFile = $dir . '/' . $safeNs . '-' . substr($key, 0, 24) . '.cache';
+        $cacheFile = self::cacheFilePath($safeNs, $fingerprint);
         $lockFile = $cacheFile . '.lock';
 
         $hit = self::readCacheFile($cacheFile, $ttlSeconds);
@@ -240,6 +290,13 @@ final class PublicCache
                 @fclose($fp);
             }
         }
+    }
+
+    private static function cacheFilePath(string $safeNs, string $fingerprint): string
+    {
+        $key = hash('sha256', $safeNs . '|' . $fingerprint);
+
+        return self::cacheDir() . '/' . $safeNs . '-' . substr($key, 0, 24) . '.cache';
     }
 
     public static function computeEtag(string $body): string
