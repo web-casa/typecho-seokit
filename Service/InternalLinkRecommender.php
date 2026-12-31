@@ -62,28 +62,33 @@ final class InternalLinkRecommender
 
         $currentTokens = self::extractTokens($currentTitle . ' ' . $currentFocus);
 
-        // Multi-bucket candidate CID recall (never selects table.contents.text, bounded to 600 CIDs):
-        // Bucket 1: cornerstone posts + focus keyword / title needle matches
-        // Bucket 2: same category / tag relationship matches
-        // Bucket 3: recent public posts
+        // Multi-bucket candidate CID recall (never selects table.contents.text):
+        // Each bucket enforces strict public filters and has an independent quota (max 1050 CIDs total)
+        // so private/draft rows or high-cardinality buckets never starve other buckets or the 500-post recent fallback.
         $pool = [];
         $addPoolCid = static function (int $cid) use (&$pool, $currentCid): void {
-            if ($cid > 0 && $cid !== $currentCid && count($pool) < 600) {
+            if ($cid > 0 && $cid !== $currentCid) {
                 $pool[$cid] = $cid;
             }
         };
 
-        // Bucket 1a: cornerstone articles (prioritizing low incoming links & oldest first)
+        // Bucket 1a: public cornerstone articles (prioritizing low incoming links & oldest first)
         try {
+            $cornerQ = $db
+                ->select('m.object_id')
+                ->from('table.' . DatabaseMigrator::TABLE_META . ' AS m')
+                ->join('table.contents AS c', 'c.cid = m.object_id AND c.type = m.object_type', Db::INNER_JOIN)
+                ->where('m.object_type IN ?', ['post', 'page'])
+                ->where('m.is_cornerstone = ?', 1)
+                ->where('c.type IN ?', ['post', 'page'])
+                ->where('c.status = ?', 'publish')
+                ->where('c.created <= ?', $now)
+                ->where("(c.password IS NULL OR c.password = '')");
+            if ($currentCid > 0) {
+                $cornerQ->where('m.object_id <> ?', $currentCid);
+            }
             $cornerRows = $db->fetchAll(
-                $db
-                    ->select('object_id')
-                    ->from('table.' . DatabaseMigrator::TABLE_META)
-                    ->where('object_type IN ?', ['post', 'page'])
-                    ->where('is_cornerstone = ?', 1)
-                    ->order('incoming_links', Db::SORT_ASC)
-                    ->order('object_id', Db::SORT_ASC)
-                    ->limit(150)
+                $cornerQ->order('m.incoming_links', Db::SORT_ASC)->order('m.object_id', Db::SORT_ASC)->limit(150)
             );
             foreach ($cornerRows as $cr) {
                 if (is_array($cr) && isset($cr['object_id'])) {
@@ -94,13 +99,25 @@ final class InternalLinkRecommender
             DiagnosticLogger::record('link_rec_cornerstone', $e->getMessage(), $currentCid);
         }
 
-        // Bucket 1b: safe keyword / token LIKE recall across focus_kw and titles (no ESCAPE keyword)
+        // Bucket 1b: literal-fragment LIKE recall across focus_kw and titles (no ESCAPE keyword)
         $needles = [];
         $rawCandidates = array_merge([$currentFocus], array_slice($currentTokens, 0, 3));
         foreach ($rawCandidates as $cand) {
-            $clean = str_replace(['%', '_', '\\'], '', TextHelper::strtolower(TextHelper::collapseWhitespace($cand)));
-            if ($clean !== '' && TextHelper::strlen($clean) >= 2 && !isset($needles[$clean])) {
-                $needles[$clean] = '%' . $clean . '%';
+            $norm = TextHelper::strtolower(TextHelper::collapseWhitespace($cand));
+            $bestFrag = $norm;
+            if (strpbrk($norm, '%_\\') !== false) {
+                $bestFrag = '';
+                $parts = preg_split('/[%_\\\\]+/', $norm);
+                if (is_array($parts)) {
+                    foreach ($parts as $part) {
+                        if (TextHelper::strlen($part) > TextHelper::strlen($bestFrag)) {
+                            $bestFrag = $part;
+                        }
+                    }
+                }
+            }
+            if ($bestFrag !== '' && TextHelper::strlen($bestFrag) >= 2 && !isset($needles[$bestFrag])) {
+                $needles[$bestFrag] = '%' . $bestFrag . '%';
                 if (count($needles) >= 4) {
                     break;
                 }
@@ -109,14 +126,22 @@ final class InternalLinkRecommender
         if ($needles !== []) {
             $likeValues = array_values($needles);
             try {
-                $kwCond = implode(' OR ', array_fill(0, count($likeValues), 'LOWER(focus_kw) LIKE ?'));
+                $kwCond = implode(' OR ', array_fill(0, count($likeValues), 'LOWER(m.focus_kw) LIKE ?'));
                 $kwQ = $db
-                    ->select('object_id')
-                    ->from('table.' . DatabaseMigrator::TABLE_META)
-                    ->where('object_type IN ?', ['post', 'page']);
+                    ->select('m.object_id')
+                    ->from('table.' . DatabaseMigrator::TABLE_META . ' AS m')
+                    ->join('table.contents AS c', 'c.cid = m.object_id AND c.type = m.object_type', Db::INNER_JOIN)
+                    ->where('m.object_type IN ?', ['post', 'page'])
+                    ->where('c.type IN ?', ['post', 'page'])
+                    ->where('c.status = ?', 'publish')
+                    ->where('c.created <= ?', $now)
+                    ->where("(c.password IS NULL OR c.password = '')");
+                if ($currentCid > 0) {
+                    $kwQ->where('m.object_id <> ?', $currentCid);
+                }
                 $kwArgs = array_merge(['(' . $kwCond . ')'], $likeValues);
                 $kwQ->where(...$kwArgs);
-                $kwRows = $db->fetchAll($kwQ->order('incoming_links', Db::SORT_ASC)->limit(100));
+                $kwRows = $db->fetchAll($kwQ->order('m.incoming_links', Db::SORT_ASC)->limit(100));
                 foreach ($kwRows as $kr) {
                     if (is_array($kr) && isset($kr['object_id'])) {
                         $addPoolCid((int) $kr['object_id']);
@@ -135,6 +160,9 @@ final class InternalLinkRecommender
                     ->where('status = ?', 'publish')
                     ->where('created <= ?', $now)
                     ->where("(password IS NULL OR password = '')");
+                if ($currentCid > 0) {
+                    $tQ->where('cid <> ?', $currentCid);
+                }
                 $tArgs = array_merge(['(' . $titleCond . ')'], $likeValues);
                 $tQ->where(...$tArgs);
                 $tRows = $db->fetchAll($tQ->order('modified', Db::SORT_DESC)->limit(100));
@@ -148,17 +176,22 @@ final class InternalLinkRecommender
             }
         }
 
-        // Bucket 2: shared category or tag relationships
+        // Bucket 2: shared category or tag relationships (deduplicated & public-filtered before LIMIT)
         $midPool = array_values(array_unique(array_merge(array_keys($currentCats), array_keys($currentTags))));
         if ($midPool !== []) {
-            $relCandRows = $db->fetchAll(
-                $db
-                    ->select('cid')
-                    ->from('table.relationships')
-                    ->where('mid IN ?', $midPool)
-                    ->order('cid', Db::SORT_DESC)
-                    ->limit(200)
-            );
+            $relQ = $db
+                ->select('r.cid')
+                ->from('table.relationships AS r')
+                ->join('table.contents AS c', 'c.cid = r.cid', Db::INNER_JOIN)
+                ->where('r.mid IN ?', $midPool)
+                ->where('c.type IN ?', ['post', 'page'])
+                ->where('c.status = ?', 'publish')
+                ->where('c.created <= ?', $now)
+                ->where("(c.password IS NULL OR c.password = '')");
+            if ($currentCid > 0) {
+                $relQ->where('r.cid <> ?', $currentCid);
+            }
+            $relCandRows = $db->fetchAll($relQ->group('r.cid')->order('r.cid', Db::SORT_DESC)->limit(200));
             foreach ($relCandRows as $rc) {
                 if (is_array($rc) && isset($rc['cid'])) {
                     $addPoolCid((int) $rc['cid']);
@@ -166,18 +199,18 @@ final class InternalLinkRecommender
             }
         }
 
-        // Bucket 3: recent public posts
-        $recentRows = $db->fetchAll(
-            $db
-                ->select('cid')
-                ->from('table.contents')
-                ->where('type IN ?', ['post', 'page'])
-                ->where('status = ?', 'publish')
-                ->where('created <= ?', $now)
-                ->where("(password IS NULL OR password = '')")
-                ->order('modified', Db::SORT_DESC)
-                ->limit(250)
-        );
+        // Bucket 3: recent public posts (retains full 500-post fallback for body-only keyword matches)
+        $recentQ = $db
+            ->select('cid')
+            ->from('table.contents')
+            ->where('type IN ?', ['post', 'page'])
+            ->where('status = ?', 'publish')
+            ->where('created <= ?', $now)
+            ->where("(password IS NULL OR password = '')");
+        if ($currentCid > 0) {
+            $recentQ->where('cid <> ?', $currentCid);
+        }
+        $recentRows = $db->fetchAll($recentQ->order('modified', Db::SORT_DESC)->limit(500));
         foreach ($recentRows as $rr) {
             if (is_array($rr) && isset($rr['cid'])) {
                 $addPoolCid((int) $rr['cid']);

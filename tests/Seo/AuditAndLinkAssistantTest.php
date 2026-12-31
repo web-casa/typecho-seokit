@@ -556,45 +556,133 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
             'incoming_links' => 0
         ]);
 
-        $oldKeywordCid = $this->insertContent([
-            'title' => 'eBPF 内核态网络可观测实战',
-            'slug' => 'old-ebpf-observe',
+        $oldKeywordOnlyCid = $this->insertContent([
+            'title' => '内核可观测入门笔记',
+            'slug' => 'old-ebpf-kw-only',
             'status' => 'publish',
-            'created' => $now - (850 * 86400),
-            'modified' => $now - (850 * 86400),
-            'text' => '<!--markdown-->使用 eBPF 追踪容器 TCP 重传与延迟抖动。'
+            'created' => $now - (860 * 86400),
+            'modified' => $now - (860 * 86400),
+            'text' => '<!--markdown-->追踪容器 TCP 重传与延迟抖动。'
         ]);
-        MetaRepository::upsert($this->db, 'post', $oldKeywordCid, [
+        MetaRepository::upsert($this->db, 'post', $oldKeywordOnlyCid, [
             'focus_kw' => 'ebpf 观测',
             'is_cornerstone' => 0,
             'incoming_links' => 0
         ]);
 
-        $privateCornerCid = $this->insertContent([
-            'title' => 'Kubernetes 网络内部未公开基石草稿',
-            'slug' => 'private-k8s-corner',
-            'status' => 'private',
-            'created' => $now - (800 * 86400),
-            'modified' => $now - (800 * 86400),
-            'text' => '<!--markdown-->私密基石文章绝不应被内链推荐召回。'
+        $oldTitleOnlyCid = $this->insertContent([
+            'title' => 'ZFS 存储快照恢复实战',
+            'slug' => 'old-zfs-title-only',
+            'status' => 'publish',
+            'created' => $now - (840 * 86400),
+            'modified' => $now - (840 * 86400),
+            'text' => '<!--markdown-->演练数据集快照与回滚流程。'
         ]);
-        MetaRepository::upsert($this->db, 'post', $privateCornerCid, [
-            'focus_kw' => 'kubernetes 网络',
+
+        $oldUnderscoreCid = $this->insertContent([
+            'title' => '框架配置详解',
+            'slug' => 'old-underscore-kw',
+            'status' => 'publish',
+            'created' => $now - (830 * 86400),
+            'modified' => $now - (830 * 86400),
+            'text' => '<!--markdown-->介绍 seo_tool 参数约定。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $oldUnderscoreCid, [
+            'focus_kw' => 'seo_tool',
+            'is_cornerstone' => 0,
+            'incoming_links' => 0
+        ]);
+
+        // 150 private cornerstones with incoming_links=0 must NOT displace public cornerstone (incoming_links=1).
+        $privateCornerCid = 0;
+        for ($p = 1; $p <= 150; $p++) {
+            $priv = $this->insertContent([
+                'title' => $p === 1 ? 'Kubernetes 网络内部未公开基石草稿' : '私有基石 ' . (string) $p,
+                'slug' => 'priv-corner-' . (string) $p,
+                'status' => 'private',
+                'created' => $now - (800 * 86400),
+                'modified' => $now - (800 * 86400),
+                'text' => '<!--markdown-->私有基石文章绝不应被内链推荐召回。'
+            ]);
+            if ($p === 1) {
+                $privateCornerCid = $priv;
+            }
+            MetaRepository::upsert($this->db, 'post', $priv, [
+                'focus_kw' => $p === 1 ? 'kubernetes 网络' : '',
+                'is_cornerstone' => 1,
+                'incoming_links' => 0
+            ]);
+        }
+        $publicCorner1Link = $this->insertContent([
+            'title' => '分布式追踪原理与实践',
+            'slug' => 'pub-corner-1link',
+            'status' => 'publish',
+            'created' => $now - (820 * 86400),
+            'modified' => $now - (820 * 86400),
+            'text' => '<!--markdown-->讲解 span 与 trace 上下文传播。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $publicCorner1Link, [
+            'focus_kw' => 'opentelemetry',
             'is_cornerstone' => 1,
+            'incoming_links' => 1
+        ]);
+
+        // Body-only match placed 270 posts back must stay inside the 500-post recent fallback.
+        $bodyOnlyCid = $this->insertContent([
+            'title' => '调优总结',
+            'slug' => 'recent-body-match',
+            'status' => 'publish',
+            'created' => $now - 300,
+            'modified' => $now - 300,
+            'text' => '<!--markdown-->针对冷门术语的调优笔记。'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $bodyOnlyCid, [
+            'focus_kw' => 'platinum-needle',
+            'is_cornerstone' => 0,
             'incoming_links' => 0
         ]);
 
         // Bulk insert 515 newer unrelated public posts so old posts fall outside modified DESC LIMIT 500.
+        $tagA = $this->insertMeta(['name' => 'tag-a', 'slug' => 'tag-a', 'type' => 'tag']);
+        $tagB = $this->insertMeta(['name' => 'tag-b', 'slug' => 'tag-b', 'type' => 'tag']);
+        // Old post shares tagA & tagB with incoming_links=0 (scores higher than newer posts with incoming_links=5).
+        $oldTagCid = $this->insertContent([
+            'title' => '早期共享标签参考',
+            'slug' => 'old-shared-tag',
+            'status' => 'publish',
+            'created' => $now - (810 * 86400),
+            'modified' => $now - (810 * 86400),
+            'text' => '<!--markdown-->旧文章共享两个标签。'
+        ]);
+        $this->attachMeta($oldTagCid, $tagA);
+        $this->attachMeta($oldTagCid, $tagB);
+
         for ($i = 1; $i <= 515; $i++) {
-            $this->insertContent([
+            $newCid = $this->insertContent([
                 'title' => '日常记录第 ' . (string) $i . ' 篇',
                 'slug' => 'daily-note-' . (string) $i,
                 'status' => 'publish',
-                'created' => $now - (600 - $i),
-                'modified' => $now - (600 - $i),
+                'created' => $now - ($i <= 270 ? $i : 600 + $i),
+                'modified' => $now - ($i <= 270 ? $i : 600 + $i),
                 'text' => '<!--markdown-->无关日常杂记内容。'
             ]);
+            // First 100 newer posts share BOTH tagA & tagB (200 relationship rows, only 100 distinct CIDs).
+            if ($i <= 100) {
+                $this->attachMeta($newCid, $tagA);
+                $this->attachMeta($newCid, $tagB);
+                MetaRepository::upsert($this->db, 'post', $newCid, ['incoming_links' => 5]);
+            }
         }
+        $currentDraftCid = $this->insertContent([
+            'title' => '全新草稿文章',
+            'slug' => 'current-draft-tags',
+            'status' => 'publish',
+            'created' => $now,
+            'modified' => $now,
+            'text' => '<!--markdown-->正在撰写且包含 platinum-needle 术语。'
+        ]);
+        $this->attachMeta($currentDraftCid, $tagA);
+        $this->attachMeta($currentDraftCid, $tagB);
 
         $cornerRecs = InternalLinkRecommender::recommend(
             $this->db,
@@ -612,12 +700,13 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
         self::assertSame($oldCornerCid, $cornerRecs[0]['cid']);
         self::assertNotContains($privateCornerCid, array_column($cornerRecs, 'cid'));
 
+        // Isolated focus_kw-only match (title does not contain keyword).
         $kwRecs = InternalLinkRecommender::recommend(
             $this->db,
             $options,
             [
                 'cid' => 0,
-                'title' => '云原生 eBPF 观测体系',
+                'title' => '云原生观测体系',
                 'text' => '我们采用 ebpf 观测 方案定位生产尾延迟。',
                 'focus_kw' => 'ebpf 观测'
             ],
@@ -625,6 +714,83 @@ final class AuditAndLinkAssistantTest extends TypechoSqliteTestCase
             $now
         );
         self::assertNotEmpty($kwRecs);
-        self::assertSame($oldKeywordCid, $kwRecs[0]['cid']);
+        self::assertSame($oldKeywordOnlyCid, $kwRecs[0]['cid']);
+
+        // Isolated title-only match (target has empty focus_kw).
+        $titleRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => 0,
+                'title' => 'ZFS 存储备份策略',
+                'text' => '探讨 ZFS 快照与异地复制。',
+                'focus_kw' => 'ZFS 存储'
+            ],
+            5,
+            $now
+        );
+        self::assertNotEmpty($titleRecs);
+        self::assertSame($oldTitleOnlyCid, $titleRecs[0]['cid']);
+
+        // Underscore keyword match preserves literal fragment matching.
+        $usRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => 0,
+                'title' => '自动化配置',
+                'text' => '本文演示 seo_tool 的集成方法。',
+                'focus_kw' => 'seo_tool'
+            ],
+            5,
+            $now
+        );
+        self::assertNotEmpty($usRecs);
+        self::assertSame($oldUnderscoreCid, $usRecs[0]['cid']);
+
+        // Public cornerstone with incoming_links=1 is not displaced by 150 private cornerstones.
+        $pubCornerRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => 0,
+                'title' => '可观测性标准',
+                'text' => '结合 opentelemetry 采集指标与链路。',
+                'focus_kw' => ''
+            ],
+            5,
+            $now
+        );
+        self::assertContains($publicCorner1Link, array_column($pubCornerRecs, 'cid'));
+
+        // Body-only match (270 posts back) AND old shared-tag post (beyond 200 raw relationship rows) are both recalled.
+        $relAndBodyRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => $currentDraftCid,
+                'title' => '全新草稿文章',
+                'text' => '正在撰写且包含 platinum-needle 术语。',
+                'focus_kw' => ''
+            ],
+            15,
+            $now
+        );
+        self::assertContains($bodyOnlyCid, array_column($relAndBodyRecs, 'cid'));
+
+        $relOnlyRecs = InternalLinkRecommender::recommend(
+            $this->db,
+            $options,
+            [
+                'cid' => $currentDraftCid,
+                'title' => '全新草稿文章',
+                'text' => '纯标签匹配测试。',
+                'focus_kw' => ''
+            ],
+            5,
+            $now
+        );
+        self::assertNotEmpty($relOnlyRecs);
+        self::assertSame($oldTagCid, $relOnlyRecs[0]['cid']);
     }
 }

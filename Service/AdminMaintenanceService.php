@@ -160,7 +160,7 @@ final class AdminMaintenanceService
     /**
      * @return array{processed: int, lastCid: int, done: bool}
      */
-    public static function processRebuildBatch(Db $db, Options $options, int $afterCid, int $limit, int $now): array
+    private static function processRebuildBatch(Db $db, Options $options, int $afterCid, int $limit, int $now): array
     {
         $resolver = new TrustedUrlResolver($db, $options);
         $siteUrl = $resolver->siteUrl() ?? '';
