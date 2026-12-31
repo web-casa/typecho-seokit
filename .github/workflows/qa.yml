@@ -128,40 +128,26 @@ jobs:
       - name: Run PHPUnit 9.6 suite
         run: TYPECHO_CORE_REF="${{ matrix.core }}" vendor/bin/phpunit
 
-  db-matrix:
-    name: ${{ matrix.db }} x Typecho ${{ matrix.core }}
+  mariadb-matrix:
+    name: MariaDB 11.4 x Typecho ${{ matrix.core }}
     runs-on: ubuntu-latest
     needs: [resolve-refs]
     strategy:
       fail-fast: false
       matrix:
-        db: ['mariadb', 'pgsql']
         core: ['v1.3.0', 'master']
     services:
       mariadb:
         image: mariadb:11.4
         env:
-          MARIADB_ROOT_PASSWORD: seokit_ci_root_pass
+          MARIADB_ROOT_PASSWORD: seokit_ci_ephemeral_root
           MARIADB_DATABASE: seokit_test
           MARIADB_USER: seokit_test
-          MARIADB_PASSWORD: seokit_ci_pass
+          MARIADB_PASSWORD: seokit_ci_ephemeral_pass
         ports:
-          - 3306:3306
+          - 127.0.0.1:3306:3306
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=12
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: seokit_test
-          POSTGRES_USER: seokit_test
-          POSTGRES_PASSWORD: seokit_ci_pass
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U seokit_test -d seokit_test"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=12
@@ -173,7 +159,7 @@ jobs:
         uses: shivammathur/setup-php@2.41.0
         with:
           php-version: '8.4'
-          extensions: dom, json, libxml, mbstring, pdo_sqlite, sqlite3, pdo_mysql, pdo_pgsql, xmlwriter, curl
+          extensions: dom, json, libxml, mbstring, pdo_sqlite, sqlite3, pdo_mysql, xmlwriter, curl
           tools: composer:v2
           coverage: none
 
@@ -187,24 +173,78 @@ jobs:
           TYPECHO_SHA_MASTER: ${{ needs.resolve-refs.outputs.master }}
         run: bash scripts/prepare-typecho-cores.sh "${{ matrix.core }}"
 
-      - name: Run PHPUnit against ${{ matrix.db }}
+      - name: Run PHPUnit against MariaDB 11.4
         env:
           TYPECHO_CORE_REF: ${{ matrix.core }}
+          SEOKIT_TEST_DB_ADAPTER: Pdo_Mysql
           SEOKIT_TEST_DB_HOST: 127.0.0.1
+          SEOKIT_TEST_DB_PORT: '3306'
           SEOKIT_TEST_DB_USER: seokit_test
-          SEOKIT_TEST_DB_PASS: seokit_ci_pass
+          SEOKIT_TEST_DB_PASS: seokit_ci_ephemeral_pass
           SEOKIT_TEST_DB_NAME: seokit_test
-        run: |
-          if [ "${{ matrix.db }}" = "mariadb" ]; then
-            SEOKIT_TEST_DB_ADAPTER=Pdo_Mysql SEOKIT_TEST_DB_PORT=3306 vendor/bin/phpunit
-          else
-            SEOKIT_TEST_DB_ADAPTER=Pdo_Pgsql SEOKIT_TEST_DB_PORT=5432 vendor/bin/phpunit
-          fi
+          SEOKIT_TEST_DB_ALLOW_TRUNCATE: '1'
+        run: vendor/bin/phpunit
+
+  pgsql-matrix:
+    name: PostgreSQL 17 x Typecho ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    needs: [resolve-refs]
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ['v1.3.0', 'master']
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: seokit_test
+          POSTGRES_USER: seokit_test
+          POSTGRES_PASSWORD: seokit_ci_ephemeral_pass
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U seokit_test -d seokit_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup PHP 8.4
+        uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.4'
+          extensions: dom, json, libxml, mbstring, pdo_sqlite, sqlite3, pdo_pgsql, xmlwriter, curl
+          tools: composer:v2
+          coverage: none
+
+      - name: Install dev dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare Typecho core ${{ matrix.core }}
+        env:
+          TYPECHO_SHA_V121: ${{ needs.resolve-refs.outputs.v121 }}
+          TYPECHO_SHA_V130: ${{ needs.resolve-refs.outputs.v130 }}
+          TYPECHO_SHA_MASTER: ${{ needs.resolve-refs.outputs.master }}
+        run: bash scripts/prepare-typecho-cores.sh "${{ matrix.core }}"
+
+      - name: Run PHPUnit against PostgreSQL 17
+        env:
+          TYPECHO_CORE_REF: ${{ matrix.core }}
+          SEOKIT_TEST_DB_ADAPTER: Pdo_Pgsql
+          SEOKIT_TEST_DB_HOST: 127.0.0.1
+          SEOKIT_TEST_DB_PORT: '5432'
+          SEOKIT_TEST_DB_USER: seokit_test
+          SEOKIT_TEST_DB_PASS: seokit_ci_ephemeral_pass
+          SEOKIT_TEST_DB_NAME: seokit_test
+          SEOKIT_TEST_DB_ALLOW_TRUNCATE: '1'
+        run: vendor/bin/phpunit
 
   build-artifact:
     name: Clean Release Zip
     runs-on: ubuntu-latest
-    needs: [static-qa, test-matrix, db-matrix]
+    needs: [static-qa, test-matrix, mariadb-matrix, pgsql-matrix]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

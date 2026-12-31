@@ -96,6 +96,50 @@ final class SchemaAndBackupBoundaryTest extends TypechoSqliteTestCase
                 ])
             )['ok']
         );
+        self::assertFalse(
+            BackupRestoreService::importFullBackup(
+                $this->db,
+                (string) json_encode([
+                    'format' => BackupRestoreService::BACKUP_FORMAT,
+                    'version' => '2.0.0'
+                ])
+            )['ok']
+        );
+        self::assertFalse(
+            BackupRestoreService::importFullBackup(
+                $this->db,
+                (string) json_encode([
+                    'format' => BackupRestoreService::BACKUP_FORMAT,
+                    'version' => 'invalid'
+                ])
+            )['ok']
+        );
+        self::assertFalse(
+            BackupRestoreService::importFullBackup(
+                $this->db,
+                (string) json_encode([
+                    'format' => BackupRestoreService::BACKUP_FORMAT,
+                    'version' => null
+                ])
+            )['ok']
+        );
+        self::assertTrue(
+            BackupRestoreService::importFullBackup(
+                $this->db,
+                (string) json_encode([
+                    'format' => BackupRestoreService::BACKUP_FORMAT,
+                    'version' => '1.1.1'
+                ])
+            )['ok']
+        );
+        self::assertTrue(
+            BackupRestoreService::importFullBackup(
+                $this->db,
+                (string) json_encode([
+                    'format' => BackupRestoreService::BACKUP_FORMAT
+                ])
+            )['ok']
+        );
 
         $cid = $this->insertContent(['title' => '备份边界测试', 'slug' => 'backup-boundary']);
         MetaRepository::upsert($this->db, 'post', $cid, ['seo_title' => '原始标题']);

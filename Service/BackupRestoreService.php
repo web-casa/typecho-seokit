@@ -116,7 +116,7 @@ final class BackupRestoreService
             return ['ok' => false, 'message' => '不是有效的 SEOKit 全量备份格式（seokit-full-backup-v1）。'];
         }
         if (
-            isset($decoded['version'])
+            array_key_exists('version', $decoded)
             && (!is_string($decoded['version']) || preg_match('/^1\.\d+(?:\.\d+)?$/', $decoded['version']) !== 1)
         ) {
             return ['ok' => false, 'message' => '不支持的备份版本号，请确认来自 SEOKit v1.x。'];

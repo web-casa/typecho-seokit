@@ -413,6 +413,7 @@ final class AdminAction extends Widget implements ActionInterface
         $saved = 0;
         $unchanged = 0;
         $updatedCids = [];
+        $config = ConfigManager::load($options);
         foreach ($allowedRows as $entry) {
             $cid = $entry['cid'];
             $type = $entry['type'];
@@ -456,7 +457,6 @@ final class AdminAction extends Widget implements ActionInterface
             $mergedMeta = array_merge($before, $patch);
             $focusKw = (string) ($mergedMeta['focus_kw'] ?? '');
             $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
-            $config = ConfigManager::load($options);
             $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
             $analysis = ContentAnalyzer::analyze([
                 'title' => (string) ($row['title'] ?? ''),
@@ -783,6 +783,7 @@ final class AdminAction extends Widget implements ActionInterface
     {
         $resolver = new TrustedUrlResolver($db, $options);
         $siteUrl = $resolver->siteUrl() ?? '';
+        $config = ConfigManager::load($options);
         if ($afterCid === 0) {
             LinkGraphService::pruneOrphanEdges($db);
         }
@@ -816,7 +817,6 @@ final class AdminAction extends Widget implements ActionInterface
             $focusKw = (string) $existing['focus_kw'];
             $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $cid)) : 0;
 
-            $config = ConfigManager::load($options);
             $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
             $analysis = ContentAnalyzer::analyze([
                 'title' => (string) ($row['title'] ?? ''),

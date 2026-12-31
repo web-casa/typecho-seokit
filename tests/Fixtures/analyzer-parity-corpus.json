@@ -125,5 +125,24 @@
       "sep": "—",
       "current_year": "2027"
     }
+  },
+  {
+    "name": "orphan_separator_and_named_entities_and_adjacent_links",
+    "input": {
+      "title": "标题分隔符测试",
+      "seo_title": "",
+      "seo_desc": "覆盖 &mdash; &hellip; &ldquo;引用&rdquo; &copy; 命名实体与无空格相邻链接以及协议相对链接。",
+      "slug": "entity-adj-links",
+      "text": "<!--markdown-->A &mdash; B &hellip; &ldquo;quoted&rdquo; &copy; 2027 示例文本。\n\n[甲](/archives/1/)[乙](/archives/2/)以及[外部](//docs.example.org/guide)。",
+      "focus_kw": "标题",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0,
+      "default_title_template": "%%title%% %%sep%% %%page%% %%sep%% %%sitedesc%%",
+      "site_name": "测试站",
+      "site_desc": "",
+      "sep": "-",
+      "current_year": ""
+    }
   }
 ]

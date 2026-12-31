@@ -294,6 +294,8 @@ final class TextHelper
         $text = (string) preg_replace('/[*_~]{1,3}/u', '', $text);
         $text = strip_tags($text);
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        // Normalize non-breaking spaces (U+00A0) to ASCII spaces so JS/PHP regexes agree.
+        $text = str_replace("\xC2\xA0", ' ', $text);
 
         return self::collapseWhitespace($text);
     }

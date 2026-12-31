@@ -13,6 +13,9 @@ final class JsPhpAnalyzerParityTest extends TestCase
     {
         $nodeBin = trim((string) shell_exec('command -v node 2>/dev/null'));
         if ($nodeBin === '') {
+            if (getenv('CI') === 'true') {
+                self::fail('node runtime is required in CI for JS/PHP analyzer parity test.');
+            }
             self::markTestSkipped('node runtime is required for JS/PHP analyzer parity test.');
         }
 

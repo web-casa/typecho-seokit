@@ -16,22 +16,52 @@
     'secondly', 'because', 'although', 'instead', 'similarly'
   ];
 
+  var NAMED_ENTITIES = {
+    nbsp: ' ',
+    quot: '"',
+    apos: "'",
+    lt: '<',
+    gt: '>',
+    amp: '&',
+    mdash: '\u2014',
+    ndash: '\u2013',
+    hellip: '\u2026',
+    ldquo: '\u201C',
+    rdquo: '\u201D',
+    lsquo: '\u2018',
+    rsquo: '\u2019',
+    copy: '\u00A9',
+    reg: '\u00AE',
+    trade: '\u2122',
+    times: '\u00D7',
+    divide: '\u00F7',
+    middot: '\u00B7',
+    bull: '\u2022',
+    laquo: '\u00AB',
+    raquo: '\u00BB',
+    larr: '\u2190',
+    rarr: '\u2192',
+    uarr: '\u2191',
+    darr: '\u2193'
+  };
+
   function decodeHtmlEntities(str) {
     return String(str || '')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#0*39;|&apos;/gi, "'")
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
+      .replace(/&([a-zA-Z]+);/g, function (full, name) {
+        var low = name.toLowerCase();
+        return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, low) ? NAMED_ENTITIES[low] : full;
+      })
       .replace(/&#(\d+);/g, function (_, dec) {
         var cp = parseInt(dec, 10);
+        if (cp === 160) return ' ';
         return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
       })
       .replace(/&#x([0-9a-f]+);/gi, function (_, hex) {
         var cp = parseInt(hex, 16);
+        if (cp === 160) return ' ';
         return cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
       })
-      .replace(/&amp;/gi, '&');
+      .replace(/\u00A0/g, ' ');
   }
 
   function toPlain(raw) {
@@ -81,25 +111,36 @@
     return Math.round(width * scale);
   }
 
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
   function resolveVars(tpl, titleVal, opts) {
     var o = opts || {};
     var sep = String(o.sep || '-').trim() || '-';
+    var rawYear = String(o.currentYear || '').trim();
     var map = {
-      '%%title%%': titleVal || '',
-      '%%sitename%%': o.siteName || '',
-      '%%sitedesc%%': o.siteDesc || '',
+      '%%title%%': String(titleVal || '').trim(),
+      '%%sitename%%': String(o.siteName || '').trim(),
+      '%%sitedesc%%': String(o.siteDesc || '').trim(),
       '%%sep%%': sep,
       '%%category%%': '',
       '%%tag%%': '',
       '%%excerpt%%': '',
       '%%author%%': '',
       '%%page%%': '',
-      '%%currentyear%%': String(o.currentYear || new Date().getFullYear())
+      '%%currentyear%%': rawYear || String(new Date().getUTCFullYear())
     };
     var out = String(tpl || '');
     Object.keys(map).forEach(function (k) {
       out = out.split(k).join(map[k]);
     });
+    out = out.replace(/\s+/g, ' ').trim();
+    // Collapse orphan separators identically to Service/TemplateVars.php.
+    var qSep = escapeRegExp(sep);
+    out = out.replace(new RegExp('(?:\\s*' + qSep + '\\s*){2,}', 'g'), ' ' + sep + ' ');
+    out = out.replace(new RegExp('^' + qSep + '\\s*'), '');
+    out = out.replace(new RegExp('\\s*' + qSep + '$'), '');
     return out.replace(/\s+/g, ' ').trim();
   }
 
@@ -147,8 +188,8 @@
   function countLinks(raw, siteUrl) {
     var urls = [];
     var m;
-    var reMd = /(^|[^!])\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
-    while ((m = reMd.exec(raw)) !== null) urls.push(m[2]);
+    var reMd = /(?<!!)\[[^\]]+\]\(\s*([^)\s]+)[^)]*\)/g;
+    while ((m = reMd.exec(raw)) !== null) urls.push(m[1]);
     var reHtml = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
     while ((m = reHtml.exec(raw)) !== null) urls.push(m[1]);
     var siteHost = '';
@@ -159,7 +200,8 @@
       if (!u || u[0] === '#') return;
       if (u[0] === '/' && u[1] !== '/') { internal++; return; }
       try {
-        var h = new URL(u).hostname.toLowerCase();
+        var parseTarget = u.indexOf('//') === 0 ? 'https:' + u : u;
+        var h = new URL(parseTarget).hostname.toLowerCase();
         if (siteHost && h === siteHost) internal++;
         else external++;
       } catch (e) {}
@@ -312,12 +354,13 @@
     };
   }
 
-  var rootScope = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null);
-  if (rootScope) {
-    rootScope.__SEOKIT_ANALYZE__ = analyzeInput;
+  if (typeof document === 'undefined') {
+    var rootScope = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (rootScope) {
+      rootScope.__SEOKIT_ANALYZE__ = analyzeInput;
+    }
+    return;
   }
-
-  if (typeof document === 'undefined') return;
   var box = document.getElementById('seokit-metabox');
   if (!box) return;
 

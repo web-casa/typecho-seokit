@@ -41,8 +41,15 @@ download_ref() {
     tmp_dir="$(mktemp -d "${CACHE_DIR}/.tmp-${ref}-XXXXXX")"
     trap 'rm -rf "$tmp_dir"' RETURN
 
-    local sha=""
-    if command -v curl >/dev/null 2>&1; then
+    local pinned_sha=""
+    case "$ref" in
+        v1.2.1) pinned_sha="${TYPECHO_SHA_V121:-}" ;;
+        v1.3.0) pinned_sha="${TYPECHO_SHA_V130:-}" ;;
+        master) pinned_sha="${TYPECHO_SHA_MASTER:-}" ;;
+    esac
+
+    local sha="$pinned_sha"
+    if [[ -z "$sha" ]] && command -v curl >/dev/null 2>&1; then
         sha="$(curl -fsSL "https://api.github.com/repos/typecho/typecho/commits/${ref}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["sha"])' 2>/dev/null || true)"
     fi
     local archive_ref="${sha:-$ref}"

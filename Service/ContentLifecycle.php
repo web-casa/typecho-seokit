@@ -122,12 +122,14 @@ final class ContentLifecycle
                         ->where('cid = ?', $targetDraftCid)
                         ->limit(1)
                 );
+            $isPageDraft = $rowType === 'page' || $rowType === 'page_draft';
             $payload = self::enrichWithScores(
                 $db,
                 Options::alloc(),
                 $seokitPayload,
                 is_array($draftRow) ? $draftRow : $row,
-                $cid
+                $cid,
+                $isPageDraft
             );
             MetaRepository::upsert($db, 'draft', $targetDraftCid, $payload);
         } catch (Throwable $e) {
@@ -176,7 +178,7 @@ final class ContentLifecycle
 
             $seokitPayload = self::extractSeokitPostPayload();
             if ($seokitPayload !== null) {
-                $enriched = self::enrichWithScores($db, $options, $seokitPayload, $row, $cid);
+                $enriched = self::enrichWithScores($db, $options, $seokitPayload, $row, $cid, $objectType === 'page');
                 MetaRepository::upsert($db, $objectType, $cid, $enriched);
 
                 if (!$isDraftRow) {
@@ -403,14 +405,16 @@ final class ContentLifecycle
         Options $options,
         array $payload,
         array $row,
-        int $excludeCid
+        int $excludeCid,
+        ?bool $isPage = null
     ): array {
         $resolver = new TrustedUrlResolver($db, $options);
         $focusKw = isset($payload['focus_kw']) ? (string) $payload['focus_kw'] : '';
         $conflicts = $focusKw !== '' ? count(MetaRepository::findFocusKeywordConflicts($db, $focusKw, $excludeCid)) : 0;
 
         $config = ConfigManager::load($options);
-        $tplKey = (string) ($row['type'] ?? 'post') === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
+        $resolvedIsPage = $isPage ?? in_array((string) ($row['type'] ?? 'post'), ['page', 'page_draft'], true);
+        $tplKey = $resolvedIsPage ? 'pageTitleTemplate' : 'postTitleTemplate';
 
         $analysis = ContentAnalyzer::analyze([
             'title' => (string) ($row['title'] ?? ''),

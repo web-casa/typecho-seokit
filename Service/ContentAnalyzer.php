@@ -504,23 +504,15 @@ final class ContentAnalyzer
 
         $tpl = $seoTitle !== '' ? $seoTitle : $defaultTpl;
         $sep = TextHelper::trim((string) ($input['sep'] ?? '-'));
-        $currentYear = isset($input['current_year'])
-            ? (string) $input['current_year']
-            : sprintf('%d', (int) gmdate('Y'));
-        $map = [
-            '%%title%%' => $title,
-            '%%sitename%%' => (string) ($input['site_name'] ?? ''),
-            '%%sitedesc%%' => (string) ($input['site_desc'] ?? ''),
-            '%%sep%%' => $sep !== '' ? $sep : '-',
-            '%%category%%' => '',
-            '%%tag%%' => '',
-            '%%excerpt%%' => '',
-            '%%author%%' => '',
-            '%%page%%' => '',
-            '%%currentyear%%' => $currentYear
-        ];
+        $rawYear = isset($input['current_year']) ? TextHelper::trim((string) $input['current_year']) : '';
 
-        return TextHelper::collapseWhitespace(str_replace(array_keys($map), array_values($map), $tpl));
+        return TemplateVars::render($tpl, [
+            'title' => $title,
+            'sitename' => (string) ($input['site_name'] ?? ''),
+            'sitedesc' => (string) ($input['site_desc'] ?? ''),
+            'sep' => $sep !== '' ? $sep : '-',
+            'current_year' => $rawYear
+        ]);
     }
 
     /**

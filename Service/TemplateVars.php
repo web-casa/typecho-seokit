@@ -32,6 +32,9 @@ final class TemplateVars
         $page = isset($vars['page']) ? (int) $vars['page'] : 1;
         $pageLabel = $page > 1 ? sprintf('第 %d 页', $page) : '';
 
+        $rawYear = isset($vars['current_year']) ? TextHelper::trim((string) $vars['current_year']) : '';
+        $currentYear = $rawYear !== '' ? $rawYear : sprintf('%d', (int) gmdate('Y'));
+
         $replacements = [
             '%%title%%' => TextHelper::trim((string) ($vars['title'] ?? '')),
             '%%sitename%%' => TextHelper::trim((string) ($vars['sitename'] ?? '')),
@@ -44,7 +47,7 @@ final class TemplateVars
             '%%date%%' => TextHelper::trim((string) ($vars['date'] ?? '')),
             '%%modified%%' => TextHelper::trim((string) ($vars['modified'] ?? '')),
             '%%page%%' => $pageLabel,
-            '%%currentyear%%' => gmdate('Y')
+            '%%currentyear%%' => $currentYear
         ];
 
         $rendered = strtr($template, $replacements);

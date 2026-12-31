@@ -180,6 +180,7 @@ abstract class TypechoSqliteTestCase extends TestCase
         ];
 
         $merged = array_merge($defaults, $overrides);
+        $merged['seokit_test_harness_marker'] = '1';
         foreach ($merged as $name => $value) {
             $exists = $this->db->fetchRow(
                 $this->db->select('name')->from('table.options')->where('name = ? AND user = ?', $name, 0)
@@ -309,8 +310,10 @@ abstract class TypechoSqliteTestCase extends TestCase
         }
 
         if ($this->dbAdapter === 'Pdo_Mysql') {
+            $this->assertSafeExternalDb();
             $existing = $this->db->fetchRow($this->db->query("SHOW TABLES LIKE 'typecho_contents'", Db::WRITE));
             if (is_array($existing) && $existing !== []) {
+                $this->assertHarnessMarker('table.options');
                 $this->db->query('SET FOREIGN_KEY_CHECKS = 0', Db::WRITE);
                 foreach (array_merge($coreTables, DatabaseMigrator::ALL_TABLES) as $tbl) {
                     $full = 'typecho_' . $tbl;
@@ -332,8 +335,10 @@ abstract class TypechoSqliteTestCase extends TestCase
         }
 
         // PostgreSQL (Typecho uses explicit typecho_*_seq sequences rather than SERIAL/OWNED BY).
+        $this->assertSafeExternalDb();
         $reg = $this->db->fetchRow($this->db->query("SELECT to_regclass('public.typecho_contents') AS t", Db::WRITE));
         if (is_array($reg) && ($reg['t'] ?? null) !== null) {
+            $this->assertHarnessMarker('table.options');
             $present = [];
             foreach (array_merge($coreTables, DatabaseMigrator::ALL_TABLES) as $tbl) {
                 $full = 'typecho_' . $tbl;
@@ -343,7 +348,7 @@ abstract class TypechoSqliteTestCase extends TestCase
                 }
             }
             if ($present !== []) {
-                $this->db->query('TRUNCATE TABLE ' . implode(', ', $present) . ' CASCADE', Db::WRITE);
+                $this->db->query('TRUNCATE TABLE ' . implode(', ', $present) . ' RESTART IDENTITY CASCADE', Db::WRITE);
             }
             foreach ([
                 'typecho_comments_seq',
@@ -359,6 +364,36 @@ abstract class TypechoSqliteTestCase extends TestCase
 
         $schemaSql = (string) file_get_contents(__TYPECHO_ROOT_DIR__ . '/install/Pgsql.sql');
         $this->execSqlStatements($schemaSql);
+    }
+
+    private function assertSafeExternalDb(): void
+    {
+        if (getenv('SEOKIT_TEST_DB_ALLOW_TRUNCATE') !== '1') {
+            throw new \RuntimeException(
+                'Refusing to reset external test database without SEOKIT_TEST_DB_ALLOW_TRUNCATE=1.'
+            );
+        }
+        $dbName = $this->envOrDefault('SEOKIT_TEST_DB_NAME', 'seokit_test');
+        if (preg_match('/^seokit_test(?:_[a-zA-Z0-9_]+)?$/', $dbName) !== 1) {
+            throw new \RuntimeException('Refusing to reset external database whose name does not match /^seokit_test(?:_|$)/: '
+            . $dbName);
+        }
+    }
+
+    private function assertHarnessMarker(string $optionsTable): void
+    {
+        $marker = $this->db->fetchRow(
+            $this->db
+                ->select('value')
+                ->from($optionsTable)
+                ->where('name = ? AND user = ?', 'seokit_test_harness_marker', 0)
+                ->limit(1)
+        );
+        if (!is_array($marker) || ($marker['value'] ?? '') !== '1') {
+            throw new \RuntimeException(
+                'Refusing to truncate pre-existing database without seokit_test_harness_marker=1.'
+            );
+        }
     }
 
     private function execSqlStatements(string $schemaSql): void
