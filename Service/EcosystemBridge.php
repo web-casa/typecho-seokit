@@ -210,4 +210,78 @@ final class EcosystemBridge
             DiagnosticLogger::record('speedkit_purge_term', $e->getMessage(), $mid);
         }
     }
+
+    /**
+     * Invalidate SitemapExpert caches (and revoke/rebuild managed static XML files on v1.1+).
+     * On legacy v1.0.x, bumps cache generation and revokes managed static XML if StaticSynchronizer
+     * is available, logging a diagnostic note for any follow-up rebuild.
+     */
+    public static function invalidateSitemapExpert(bool $revokeStatic = true, ?Options $options = null): void
+    {
+        if (self::$forcedUnavailable === true || !self::isPluginActive('SitemapExpert', $options)) {
+            return;
+        }
+        /** @var class-string $facadeClass */
+        $facadeClass = 'TypechoPlugin\\SitemapExpert\\SitemapExpert';
+        if (class_exists($facadeClass)) {
+            try {
+                if (is_callable([$facadeClass, 'invalidate'])) {
+                    call_user_func([$facadeClass, 'invalidate'], $revokeStatic);
+
+                    return;
+                }
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('sitemapexpert_invalidate', $e->getMessage());
+            }
+        }
+        /** @var class-string $cacheClass */
+        $cacheClass = 'TypechoPlugin\\SitemapExpert\\Service\\CacheStore';
+        if (class_exists($cacheClass)) {
+            try {
+                if (is_callable([$cacheClass, 'bumpGeneration'])) {
+                    call_user_func([$cacheClass, 'bumpGeneration'], $revokeStatic);
+                }
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('sitemapexpert_bump', $e->getMessage());
+            }
+        }
+        if ($revokeStatic) {
+            /** @var class-string $syncClass */
+            $syncClass = 'TypechoPlugin\\SitemapExpert\\Service\\StaticSynchronizer';
+            if (class_exists($syncClass) && is_callable([$syncClass, 'revokeAllDetailed'])) {
+                try {
+                    call_user_func([$syncClass, 'revokeAllDetailed']);
+                    DiagnosticLogger::record(
+                        'sitemapexpert_legacy_fallback',
+                        'Revoked static XML via legacy SitemapExpert fallback; manual or cron rebuild may be required.'
+                    );
+                } catch (Throwable $e) {
+                    DiagnosticLogger::record('sitemapexpert_legacy_revoke', $e->getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * Queue updated published CIDs for SitemapExpert IndexNow/Baidu push without duplicate rebuilds.
+     *
+     * @param array<int, int> $cids
+     */
+    public static function notifySitemapExpertUpdatedCids(array $cids, ?Options $options = null): void
+    {
+        if (self::$forcedUnavailable === true || $cids === [] || !self::isPluginActive('SitemapExpert', $options)) {
+            return;
+        }
+        /** @var class-string $facadeClass */
+        $facadeClass = 'TypechoPlugin\\SitemapExpert\\SitemapExpert';
+        if (class_exists($facadeClass) && is_callable([$facadeClass, 'notifyCidsUpdated'])) {
+            try {
+                call_user_func([$facadeClass, 'notifyCidsUpdated'], $cids);
+
+                return;
+            } catch (Throwable $e) {
+                DiagnosticLogger::record('sitemapexpert_notify_cids', $e->getMessage());
+            }
+        }
+    }
 }

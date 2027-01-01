@@ -128,9 +128,12 @@ class Plugin implements PluginInterface
             } catch (Throwable $e) {
                 return _t('SEOKit 已停用（清理数据表时出现异常）。');
             }
+            EcosystemBridge::invalidateSitemapExpert(true);
 
             return _t('SEOKit 已停用，并已按设置移除插件数据表。');
         }
+
+        EcosystemBridge::invalidateSitemapExpert(true);
 
         return _t('SEOKit 已停用，已安全保留全部 SEO 元数据、内链与重定向规则。');
     }

@@ -371,6 +371,11 @@ final class ContentLifecycle
             foreach ($snapshot['oldDraftCids'] as $draftCid) {
                 MetaRepository::delete($db, 'draft', $draftCid);
             }
+            // SitemapExpert registers its own finishDelete hook; fall back only when its observer is absent.
+            $observerClass = 'TypechoPlugin\\SitemapExpert\\Service\\LifecycleObserver';
+            if (!class_exists($observerClass)) {
+                EcosystemBridge::invalidateSitemapExpert(true);
+            }
         } catch (Throwable $e) {
             DiagnosticLogger::record('delete_sync', $e->getMessage(), $intCid);
         }

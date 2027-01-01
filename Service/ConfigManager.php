@@ -456,8 +456,11 @@ final class ConfigManager
      * @return array{normalized: array<string, mixed>, skipped: array<string, string>}
      * @throws PluginException
      */
-    public static function persistAndSyncRoutes(array $normalized, bool $skipConflicts = true): array
-    {
+    public static function persistAndSyncRoutes(
+        array $normalized,
+        bool $skipConflicts = true,
+        bool $invalidateEcosystem = true
+    ): array {
         $skipped = RouteRegistrar::syncRoutes($normalized, $skipConflicts);
         if ($skipped !== []) {
             $conflictMap = [
@@ -476,7 +479,10 @@ final class ConfigManager
         }
         Helper::configPlugin(self::PLUGIN_NAME, $normalized);
         PublicCache::bumpVersion();
-        EcosystemBridge::purgeSpeedKitAll();
+        if ($invalidateEcosystem) {
+            EcosystemBridge::purgeSpeedKitAll();
+            EcosystemBridge::invalidateSitemapExpert(true);
+        }
 
         return [
             'normalized' => $normalized,

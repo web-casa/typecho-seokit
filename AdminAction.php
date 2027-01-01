@@ -479,7 +479,6 @@ final class AdminAction extends Widget implements ActionInterface
                 if ($meta !== null) {
                     MetaRepository::syncSharedFieldsToLive($db, $cid, $meta);
                 }
-                ContentLifecycle::notifySitemapExpertIfActive($cid);
             }
             $updatedCids[] = $cid;
             $saved++;
@@ -488,6 +487,8 @@ final class AdminAction extends Widget implements ActionInterface
         if ($saved > 0) {
             PublicCache::bumpVersion();
             EcosystemBridge::purgeSpeedKitContents($updatedCids, $options);
+            EcosystemBridge::invalidateSitemapExpert(true, $options);
+            EcosystemBridge::notifySitemapExpertUpdatedCids($updatedCids, $options);
         }
 
         $parts = [sprintf('已更新 %d 条 SEO 元数据', $saved)];
@@ -537,6 +538,7 @@ final class AdminAction extends Widget implements ActionInterface
         MetaRepository::upsert($db, $type, $mid, $update);
         PublicCache::bumpVersion();
         EcosystemBridge::purgeSpeedKitTerm($type, $mid);
+        EcosystemBridge::invalidateSitemapExpert(true);
 
         $this->redirectPanel('terms', '已更新分类/标签 SEO 设置。', 'success');
     }

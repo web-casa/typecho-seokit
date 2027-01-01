@@ -150,7 +150,7 @@ final class BackupRestoreService
             $valErr = ConfigManager::validate($merged);
             if ($valErr === null) {
                 try {
-                    $saved = ConfigManager::persistAndSyncRoutes($merged, true);
+                    $saved = ConfigManager::persistAndSyncRoutes($merged, true, false);
                     if ($saved['skipped'] !== []) {
                         $configNote = '（部分冲突路由已保持关闭）';
                     }
@@ -311,6 +311,7 @@ final class BackupRestoreService
 
         PublicCache::bumpVersion();
         EcosystemBridge::purgeSpeedKitAll();
+        EcosystemBridge::invalidateSitemapExpert(true);
         try {
             UrlIndexService::rebuildChunk($db, Options::alloc(), 0, 500);
         } catch (Throwable $e) {
@@ -584,6 +585,7 @@ final class BackupRestoreService
         @unlink($path);
         PublicCache::bumpVersion();
         EcosystemBridge::purgeSpeedKitAll();
+        EcosystemBridge::invalidateSitemapExpert(true);
         $redirNote = $redirFailed > 0 ? sprintf('（%d 条重定向规则未能恢复）', $redirFailed) : '';
 
         return [
