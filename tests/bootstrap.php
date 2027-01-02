@@ -22,7 +22,7 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
 
 date_default_timezone_set('UTC');
 
-if (PHP_VERSION_ID >= 80400) {
+if (PHP_VERSION_ID >= 80100) {
     $coreVarPrefix = (realpath($root . '/var') ?: $root . '/var') . DIRECTORY_SEPARATOR;
     $vendorDir = dirname(__DIR__) . '/vendor';
     $vendorPrefix = (realpath($vendorDir) ?: $vendorDir) . DIRECTORY_SEPARATOR;
