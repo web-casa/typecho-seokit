@@ -371,10 +371,34 @@ final class ContentLifecycle
             foreach ($snapshot['oldDraftCids'] as $draftCid) {
                 MetaRepository::delete($db, 'draft', $draftCid);
             }
-            // SitemapExpert registers its own finishDelete hook; fall back only when its observer is absent.
-            $observerClass = 'TypechoPlugin\\SitemapExpert\\Service\\LifecycleObserver';
-            if (!class_exists($observerClass)) {
-                EcosystemBridge::invalidateSitemapExpert(true);
+            // SitemapExpert handles its own finishDelete hook when active & registered; fall back otherwise.
+            if (SynergyDetector::isSitemapExpertActive()) {
+                $plugins = Options::alloc()->plugins;
+                $handles = is_array($plugins) && isset($plugins['handles']) && is_array($plugins['handles'])
+                    ? $plugins['handles']
+                    : [];
+                $postKey = 'Widget\\Contents\\Post\\Edit:finishDelete';
+                $pageKey = 'Widget\\Contents\\Page\\Edit:finishDelete';
+                $registered = false;
+                foreach ([$postKey, $pageKey] as $hk) {
+                    $callbacks = $handles[$hk] ?? null;
+                    if (!is_array($callbacks)) {
+                        continue;
+                    }
+                    foreach ($callbacks as $cb) {
+                        if (
+                            is_array($cb)
+                            && isset($cb[0])
+                            && $cb[0] === 'TypechoPlugin\\SitemapExpert\\Service\\LifecycleObserver'
+                        ) {
+                            $registered = true;
+                            break 2;
+                        }
+                    }
+                }
+                if (!$registered) {
+                    EcosystemBridge::invalidateSitemapExpert(true);
+                }
             }
         } catch (Throwable $e) {
             DiagnosticLogger::record('delete_sync', $e->getMessage(), $intCid);

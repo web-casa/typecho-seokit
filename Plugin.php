@@ -127,8 +127,9 @@ class Plugin implements PluginInterface
                 DatabaseMigrator::dropAll(Db::get());
             } catch (Throwable $e) {
                 return _t('SEOKit 已停用（清理数据表时出现异常）。');
+            } finally {
+                EcosystemBridge::invalidateSitemapExpert(true);
             }
-            EcosystemBridge::invalidateSitemapExpert(true);
 
             return _t('SEOKit 已停用，并已按设置移除插件数据表。');
         }

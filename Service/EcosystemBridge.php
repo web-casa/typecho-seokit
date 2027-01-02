@@ -223,16 +223,14 @@ final class EcosystemBridge
         }
         /** @var class-string $facadeClass */
         $facadeClass = 'TypechoPlugin\\SitemapExpert\\SitemapExpert';
-        if (class_exists($facadeClass)) {
+        if (class_exists($facadeClass) && is_callable([$facadeClass, 'invalidate'])) {
             try {
-                if (is_callable([$facadeClass, 'invalidate'])) {
-                    call_user_func([$facadeClass, 'invalidate'], $revokeStatic);
-
-                    return;
-                }
+                call_user_func([$facadeClass, 'invalidate'], $revokeStatic);
             } catch (Throwable $e) {
                 DiagnosticLogger::record('sitemapexpert_invalidate', $e->getMessage());
             }
+
+            return;
         }
         /** @var class-string $cacheClass */
         $cacheClass = 'TypechoPlugin\\SitemapExpert\\Service\\CacheStore';
