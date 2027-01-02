@@ -149,7 +149,15 @@ final class FallbackSitemapGenerator
         }
 
         $adminDir = defined('__TYPECHO_ADMIN_DIR__') ? (string) constant('__TYPECHO_ADMIN_DIR__') : '/admin/';
-        $adminNorm = rtrim(TextHelper::normalizePath($adminDir), '/') . '/';
+        $adminNorm = self::normalizeAdminDir($adminDir);
+        $siteUrl = $resolver->siteUrl() ?? '';
+        $sitePath = $siteUrl !== '' ? parse_url(rtrim($siteUrl, '/') . '/', PHP_URL_PATH) : '/';
+        $siteSubPath = is_string($sitePath) ? rtrim($sitePath, '/') : '';
+        if ($siteSubPath === '/') {
+            $siteSubPath = '';
+        }
+        $adminRule = $siteSubPath . $adminNorm;
+        $actionRule = $siteSubPath . '/action/';
 
         $searchPolicy = (string) ($config['robotsAiSearchPolicy'] ?? 'allow');
         $trainPolicy = (string) ($config['robotsAiTrainPolicy'] ?? 'allow');
@@ -162,8 +170,8 @@ final class FallbackSitemapGenerator
 
         $lines = [
             'User-agent: *',
-            'Disallow: ' . $adminNorm,
-            'Disallow: /action/'
+            'Disallow: ' . $adminRule,
+            'Disallow: ' . $actionRule
         ];
         if ($emitSignal) {
             $lines[] = $signalLine;
@@ -185,8 +193,8 @@ final class FallbackSitemapGenerator
             // Repeat restricted paths inside every named group so RFC 9309 crawlers never lose /admin/ protection.
             foreach (self::AI_SEARCH_BOTS as $bot) {
                 $lines[] = 'User-agent: ' . $bot;
-                $lines[] = 'Disallow: ' . $adminNorm;
-                $lines[] = 'Disallow: /action/';
+                $lines[] = 'Disallow: ' . $adminRule;
+                $lines[] = 'Disallow: ' . $actionRule;
                 if ($emitSignal) {
                     $lines[] = $signalLine;
                 }
@@ -447,5 +455,36 @@ final class FallbackSitemapGenerator
         $xml .= "</urlset>\n";
 
         return $xml;
+    }
+
+    private static function normalizeAdminDir(string $rawAdminDir): string
+    {
+        $clean = str_replace(['\\', "\r", "\n", "\0"], ['/', '', '', ''], TextHelper::trim($rawAdminDir));
+        while (strpos($clean, './') === 0) {
+            $clean = substr($clean, 2);
+        }
+        $collapsed = preg_replace('#/+#', '/', '/' . ltrim($clean, '/'));
+        $norm = is_string($collapsed) ? $collapsed : '/admin/';
+        $trimmed = trim($norm, '/');
+        if ($trimmed === '' || preg_match('/[\s\x00-\x1F\x7F#?*]/', $trimmed) === 1) {
+            return '/admin/';
+        }
+        if (function_exists('mb_check_encoding') && !mb_check_encoding($trimmed, 'UTF-8')) {
+            return '/admin/';
+        }
+        $encodedSegments = [];
+        foreach (explode('/', $trimmed) as $seg) {
+            if ($seg === '' || $seg === '.' || $seg === '..') {
+                return '/admin/';
+            }
+            if (strpos($seg, '%') !== false && preg_match('/%(?![0-9A-Fa-f]{2})/', $seg) === 1) {
+                return '/admin/';
+            }
+            $encodedSegments[] = preg_match('/^[A-Za-z0-9._~\-]+$/', $seg) === 1
+                ? $seg
+                : rawurlencode(rawurldecode($seg));
+        }
+
+        return '/' . implode('/', $encodedSegments) . '/';
     }
 }

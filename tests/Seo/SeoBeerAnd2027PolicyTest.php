@@ -366,12 +366,32 @@ final class SeoBeerAnd2027PolicyTest extends TypechoSqliteTestCase
         self::assertStringContainsString('## 小节', $rendered);
         self::assertNull(LlmsTxtGenerator::getCachedSingleMarkdown($this->db, $options, $cfg, $privCid));
 
-        // Accept negotiation parser strict RFC 9110 checks.
+        // Accept negotiation parser strict RFC 9110 checks (including wildcard HTML specificity).
         self::assertTrue(HeadManager::wantsNegotiatedMarkdown('text/markdown'));
         self::assertTrue(HeadManager::wantsNegotiatedMarkdown('text/html;q=0.8, text/markdown;q=0.9'));
         self::assertFalse(HeadManager::wantsNegotiatedMarkdown('text/html,application/xhtml+xml,*/*;q=0.8'));
         self::assertFalse(HeadManager::wantsNegotiatedMarkdown('text/markdown;q=0, text/html;q=1'));
+        self::assertFalse(HeadManager::wantsNegotiatedMarkdown('text/markdown;q=0.3, */*;q=0.9'));
         self::assertFalse(HeadManager::wantsNegotiatedMarkdown('text/*'));
+
+        // Converter edge cases: code comment preserved, escaped entity kept literal, data-src ignored,
+        // table preserves inline links, nested list indented, relative URL resolved.
+        $edgeHtml =
+            '<h2>使用 &lt;div&gt; 标签</h2>'
+            . '<pre><code class="language-html">&lt;!-- keep --&gt;'
+            . "\n"
+            . '&lt;script&gt;x&lt;/script&gt;</code></pre>'
+            . '<p><img data-src="/lazy-fake.png" src="/real.png" alt="图" /> <a href="guide.html">指南</a></p>'
+            . '<table><tr><th>项</th></tr><tr><td><a href="https://example.com/ref">参考</a></td></tr></table>'
+            . '<ol><li>第一项<ul><li>子项</li></ul></li><li>第二项</li></ol>';
+        $edgeMd = HtmlToMarkdownConverter::convert($edgeHtml, 'https://example.com/docs/intro.html');
+        self::assertStringContainsString('## 使用 <div> 标签', $edgeMd);
+        self::assertStringContainsString('<!-- keep -->', $edgeMd);
+        self::assertStringContainsString('![图](/real.png)', $edgeMd);
+        self::assertStringNotContainsString('/lazy-fake.png', $edgeMd);
+        self::assertStringContainsString('[指南](https://example.com/docs/guide.html)', $edgeMd);
+        self::assertStringContainsString('[参考](https://example.com/ref)', $edgeMd);
+        self::assertStringContainsString("1. 第一项\n  - 子项\n2. 第二项", $edgeMd);
 
         $archive = $this->createArchiveStub(
             'post',
@@ -383,6 +403,7 @@ final class SeoBeerAnd2027PolicyTest extends TypechoSqliteTestCase
         $negResp = HeadManager::buildNegotiatedMarkdownResponse($archive, $options, $this->db);
         self::assertIsArray($negResp);
         $headerLine = implode("\n", $negResp['headers']);
+        self::assertStringContainsString('Cache-Control: public, max-age=0, must-revalidate', $headerLine);
         self::assertStringContainsString('Vary: Accept', $headerLine);
         self::assertStringContainsString('X-Robots-Tag: noindex, follow', $headerLine);
         self::assertStringContainsString(

@@ -324,7 +324,7 @@ final class LlmsTxtGenerator
         if (strpos($rawBody, '<!--markdown-->') === 0) {
             $rawBody = substr($rawBody, 15);
         } elseif (preg_match('/<(?:p|div|h[1-6]|ul|ol|table|pre|blockquote|br|a|img)\b/i', $rawBody) === 1) {
-            $rawBody = HtmlToMarkdownConverter::convert($rawBody);
+            $rawBody = HtmlToMarkdownConverter::convert($rawBody, $selfUrl);
         }
 
         $safeTitle = TextHelper::collapseWhitespace((string) $row['title']);

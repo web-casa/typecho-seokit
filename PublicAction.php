@@ -83,7 +83,7 @@ final class PublicAction extends Widget implements ActionInterface
             'text/markdown',
             $md,
             [
-                'Cache-Control: public, max-age=3600',
+                'Cache-Control: public, max-age=0, must-revalidate',
                 'Vary: Accept',
                 'X-Robots-Tag: noindex, follow',
                 'X-Content-Type-Options: nosniff'

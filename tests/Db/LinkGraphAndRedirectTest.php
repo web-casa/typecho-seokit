@@ -108,6 +108,17 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
         self::assertFalse(RedirectManager::saveRule($this->db, '/old', 'prefix', '/old/sub', 301)['ok']);
         self::assertFalse(RedirectManager::saveRule($this->db, '/new', 'prefix', '/old/sub', 301)['ok']);
 
+        // Terminal 410 rule breaks potential cycle and must NOT be rejected falsely.
+        self::assertTrue(RedirectManager::saveRule($this->db, '/term-old', 'prefix', '/term-new', 301)['ok']);
+        self::assertTrue(RedirectManager::saveRule($this->db, '/term-old', 'exact', '', 410)['ok']);
+        self::assertTrue(RedirectManager::saveRule($this->db, '/term-new', 'exact', '/term-old', 301)['ok']);
+
+        // Query-string prefix target keeps its query string and avoids suffix concatenation.
+        self::assertTrue(RedirectManager::saveRule($this->db, '/qs-old', 'prefix', '/qs-new?lang=zh', 301)['ok']);
+        $qsMatch = RedirectManager::matchRule($this->db, '/qs-old/post-1');
+        self::assertNotNull($qsMatch);
+        self::assertSame('/qs-new?lang=zh', RedirectManager::resolveMatchedTarget($qsMatch, '/qs-old/post-1'));
+
         // File-targeted prefix rule keeps fixed destination (no suffix appended).
         self::assertTrue(RedirectManager::saveRule($this->db, '/legacy', 'prefix', '/archive.html', 301)['ok']);
         $fileMatch = RedirectManager::matchRule($this->db, '/legacy/item-1');

@@ -57,40 +57,40 @@ final class SeoBeerClient
         $docsJson = [];
         $successCount = 0;
 
-        $rAlgo = SafeHttpClient::get(self::API_ALGO_UPDATES, $headers, 8, true, self::MAX_RESPONSE_BYTES);
+        $rAlgo = SafeHttpClient::get(self::API_ALGO_UPDATES, $headers, 5, true, self::MAX_RESPONSE_BYTES);
         if ($rAlgo['ok']) {
             $d = json_decode($rAlgo['body'], true);
-            if (is_array($d)) {
+            if (is_array($d) && isset($d['updates']) && is_array($d['updates'])) {
                 $algoJson = $d;
                 $successCount++;
             } else {
-                $partialErrors[] = '算法更新接口返回非 JSON 数据';
+                $partialErrors[] = '算法更新接口返回数据结构异常';
             }
         } else {
             $partialErrors[] = '算法更新接口请求失败：' . $rAlgo['error'];
         }
 
-        $rCrawlers = SafeHttpClient::get(self::API_CRAWLERS, $headers, 8, true, self::MAX_RESPONSE_BYTES);
+        $rCrawlers = SafeHttpClient::get(self::API_CRAWLERS, $headers, 5, true, self::MAX_RESPONSE_BYTES);
         if ($rCrawlers['ok']) {
             $d = json_decode($rCrawlers['body'], true);
-            if (is_array($d)) {
+            if (is_array($d) && isset($d['crawlers']) && is_array($d['crawlers'])) {
                 $crawlersJson = $d;
                 $successCount++;
             } else {
-                $partialErrors[] = '爬虫矩阵接口返回非 JSON 数据';
+                $partialErrors[] = '爬虫矩阵接口返回数据结构异常';
             }
         } else {
             $partialErrors[] = '爬虫矩阵接口请求失败：' . $rCrawlers['error'];
         }
 
-        $rDocs = SafeHttpClient::get(self::API_DOCS_CHANGES, $headers, 8, true, self::MAX_RESPONSE_BYTES);
+        $rDocs = SafeHttpClient::get(self::API_DOCS_CHANGES, $headers, 5, true, self::MAX_RESPONSE_BYTES);
         if ($rDocs['ok']) {
             $d = json_decode($rDocs['body'], true);
-            if (is_array($d)) {
+            if (is_array($d) && isset($d['changes']) && is_array($d['changes'])) {
                 $docsJson = $d;
                 $successCount++;
             } else {
-                $partialErrors[] = '官方文档变更接口返回非 JSON 数据';
+                $partialErrors[] = '官方文档变更接口返回数据结构异常';
             }
         } else {
             $partialErrors[] = '官方文档变更接口请求失败：' . $rDocs['error'];
@@ -109,6 +109,25 @@ final class SeoBeerClient
         }
 
         $parsed = self::parseIntelPayloads($algoJson, $crawlersJson, $docsJson, $now);
+        // Preserve previous cached slices for any endpoint that failed on this partial refresh.
+        $prev = self::getCachedIntel();
+        if (is_array($prev)) {
+            if ($algoJson === [] && (bool) ($prev['hasAlgoData'] ?? false)) {
+                $parsed['hasAlgoData'] = true;
+                $parsed['activeAlerts'] = is_array($prev['activeAlerts'] ?? null) ? $prev['activeAlerts'] : [];
+                $parsed['recentUpdates'] = is_array($prev['recentUpdates'] ?? null) ? $prev['recentUpdates'] : [];
+            }
+            if ($crawlersJson === [] && (bool) ($prev['hasCrawlerData'] ?? false)) {
+                $parsed['hasCrawlerData'] = true;
+                if (is_array($prev['crawlerAudit'] ?? null)) {
+                    $parsed['crawlerAudit'] = $prev['crawlerAudit'];
+                }
+            }
+            if ($docsJson === [] && (bool) ($prev['hasDocsData'] ?? false)) {
+                $parsed['hasDocsData'] = true;
+                $parsed['newRules'] = is_array($prev['newRules'] ?? null) ? $prev['newRules'] : [];
+            }
+        }
         $parsed['partialErrors'] = $partialErrors;
         $json = json_encode($parsed, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (is_string($json)) {
@@ -160,7 +179,7 @@ final class SeoBeerClient
                 'startedAt' => self::sanitizeText($item['startedAt'] ?? '', 40),
                 'officialUrl' => self::sanitizeHttpsUrl($item['officialUrl'] ?? '')
             ];
-            if ($status === 'rolling_out' || $status === 'announced') {
+            if (($status === 'rolling_out' || $status === 'announced') && count($activeAlerts) < 10) {
                 $activeAlerts[] = $entry;
             }
             if (count($recentUpdates) < 5) {
@@ -193,7 +212,7 @@ final class SeoBeerClient
                 continue;
             }
             $remoteCount++;
-            if (!isset($knownTokens[strtolower($token)])) {
+            if (!isset($knownTokens[strtolower($token)]) && count($newRemoteTokens) < 20) {
                 $newRemoteTokens[] = [
                     'token' => $token,
                     'vendor' => self::sanitizeText($c['vendor'] ?? '', 40),

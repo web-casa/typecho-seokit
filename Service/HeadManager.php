@@ -263,7 +263,8 @@ final class HeadManager
 
     /**
      * Strictly detect explicit Accept: text/markdown preference (RFC 9110 q-values).
-     * Never matches wildcard types such as *\/* or text\/*.
+     * Never treats wildcard ranges (*\/* or text\/*) as an explicit Markdown request,
+     * while honoring the most specific range matching text/html for tie/preference comparison.
      */
     public static function wantsNegotiatedMarkdown(string $acceptHeader): bool
     {
@@ -272,7 +273,9 @@ final class HeadManager
         }
         $mdQ = 0.0;
         $hasMd = false;
-        $htmlQ = 0.0;
+        $htmlExactQ = null;
+        $htmlTextWildQ = null;
+        $htmlAnyWildQ = null;
         foreach (explode(',', $acceptHeader) as $part) {
             $segs = array_map([TextHelper::class, 'trim'], explode(';', TextHelper::trim($part)));
             if ($segs === [] || $segs[0] === '') {
@@ -292,11 +295,14 @@ final class HeadManager
                     $mdQ = $q;
                 }
             } elseif ($type === 'text/html' || $type === 'application/xhtml+xml') {
-                if ($q > $htmlQ) {
-                    $htmlQ = $q;
-                }
+                $htmlExactQ = $htmlExactQ === null ? $q : max($htmlExactQ, $q);
+            } elseif ($type === 'text/*') {
+                $htmlTextWildQ = $htmlTextWildQ === null ? $q : max($htmlTextWildQ, $q);
+            } elseif ($type === '*/*') {
+                $htmlAnyWildQ = $htmlAnyWildQ === null ? $q : max($htmlAnyWildQ, $q);
             }
         }
+        $htmlQ = $htmlExactQ ?? $htmlTextWildQ ?? $htmlAnyWildQ ?? 0.0;
 
         return $hasMd && $mdQ > 0.0 && $mdQ >= $htmlQ;
     }
@@ -333,7 +339,7 @@ final class HeadManager
             return null;
         }
         $headers = [
-            'Cache-Control: public, max-age=3600',
+            'Cache-Control: public, max-age=0, must-revalidate',
             'Vary: Accept',
             'X-Robots-Tag: noindex, follow',
             'X-Content-Type-Options: nosniff'

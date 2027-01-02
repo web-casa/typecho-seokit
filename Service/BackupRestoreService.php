@@ -301,7 +301,8 @@ final class BackupRestoreService
                     (int) ($r['status_code'] ?? 301),
                     (string) ($r['note'] ?? ''),
                     false,
-                    (int) ($r['enabled'] ?? 1)
+                    (int) ($r['enabled'] ?? 1),
+                    $mode === 'replace'
                 );
                 if ($res['ok']) {
                     $redirRestored++;
@@ -574,7 +575,8 @@ final class BackupRestoreService
                     (int) ($r['status_code'] ?? 301),
                     (string) ($r['note'] ?? ''),
                     true,
-                    (int) ($r['enabled'] ?? 1)
+                    (int) ($r['enabled'] ?? 1),
+                    true
                 );
                 if (!$res['ok']) {
                     $redirFailed++;

@@ -386,15 +386,26 @@ final class HealthAuditService
         try {
             $mRows = $db->fetchAll(
                 $db
-                    ->select('mid', 'slug')
+                    ->select('mid', 'type', 'slug', 'count')
                     ->from('table.metas')
-                    ->where('type = ?', 'category')
+                    ->where('type IN ?', ['category', 'tag'])
+                    ->order('type', Db::SORT_ASC)
                     ->order('mid', Db::SORT_ASC)
             );
             $mCtx = hash_init('sha256');
             foreach ($mRows as $mRow) {
                 if (is_array($mRow)) {
-                    hash_update($mCtx, (string) (int) ($mRow['mid'] ?? 0) . ':' . (string) ($mRow['slug'] ?? '') . '|');
+                    hash_update(
+                        $mCtx,
+                        (string) ($mRow['type'] ?? '')
+                        . ':'
+                        . (string) (int) ($mRow['mid'] ?? 0)
+                        . ':'
+                        . (string) ($mRow['slug'] ?? '')
+                        . ':'
+                        . (string) (int) ($mRow['count'] ?? 0)
+                        . '|'
+                    );
                 }
             }
             $relObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.relationships'));
@@ -1045,6 +1056,8 @@ final class HealthAuditService
                         ->join('table.metas AS m', 'm.mid = r.mid')
                         ->where('m.type = ?', 'category')
                         ->where('r.cid IN ?', $chunk)
+                        ->order('m.order', Db::SORT_ASC)
+                        ->order('m.mid', Db::SORT_ASC)
                 );
                 foreach ($relRows as $rel) {
                     if (is_array($rel) && isset($rel['cid'], $rel['mid'])) {
@@ -1163,6 +1176,8 @@ final class HealthAuditService
                     $issueMap['nosnippet_on_public'][$cid] = $cid;
                 }
 
+                $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
+
                 // Only evaluate competition/thinness/duplication across indexable pages.
                 if ($isIndexable) {
                     $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace($renderedTitle));
@@ -1186,6 +1201,11 @@ final class HealthAuditService
                     if (($liveIncoming[$cid] ?? 0) === 0 && (int) ($meta['incoming_links'] ?? 0) === 0) {
                         $issueMap['orphan_posts'][$cid] = $cid;
                     }
+
+                    $usesDynamicYear = strpos($titleTpl, '%%currentyear%%') !== false;
+                    if ($usesDynamicYear && $lastMod > 0 && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS) {
+                        $issueMap['fake_freshness_year'][$cid] = $cid;
+                    }
                 }
 
                 if (self::hasMissingImageAlt($rawText)) {
@@ -1201,18 +1221,12 @@ final class HealthAuditService
                     }
                 }
 
-                $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
                 if (
                     (int) ($meta['is_cornerstone'] ?? 0) === 1
                     && $lastMod > 0
                     && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS
                 ) {
                     $issueMap['stale_cornerstone'][$cid] = $cid;
-                }
-
-                $usesDynamicYear = strpos($rawSeoTitle, '%%currentyear%%') !== false;
-                if ($usesDynamicYear && $lastMod > 0 && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS) {
-                    $issueMap['fake_freshness_year'][$cid] = $cid;
                 }
 
                 if ($lastMod > 0 && ($now - $lastMod) > self::OUTDATED_CONTENT_SECONDS) {

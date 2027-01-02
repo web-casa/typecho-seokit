@@ -352,62 +352,60 @@ final class WorkbenchContextBuilder
         } else {
             // Match HealthAuditService orphan_posts口径: only indexable public content.
             $ov = HealthAuditService::computeOverview($db, $options, $now, false, true);
-            $orphanCids = $ov['deferred'] ? [] : $ov['issueCids']['orphan_posts'] ?? [];
-            if (!$ov['deferred'] && $orphanCids === []) {
+            if ($ov['deferred']) {
                 return ['filter' => $filter, 'total' => 0, 'issueRows' => [], 'linkRows' => []];
             }
-            if ($orphanCids !== []) {
-                $allMatched = [];
-                foreach (array_chunk($orphanCids, 500) as $chunk) {
-                    $chunkQ = $db
-                        ->select(
-                            'c.cid',
-                            'c.title',
-                            'c.type',
-                            'm.seo_score',
-                            'm.readability_score',
-                            'm.incoming_links',
-                            'm.outgoing_links',
-                            'm.is_cornerstone'
-                        )
-                        ->from('table.contents AS c')
-                        ->join(
-                            'table.' . DatabaseMigrator::TABLE_META . ' AS m',
-                            'm.object_id = c.cid AND m.object_type = c.type',
-                            Db::LEFT_JOIN
-                        )
-                        ->where('c.type IN ?', ['post', 'page'])
-                        ->where('c.status = ?', 'publish')
-                        ->where('c.created <= ?', $now)
-                        ->where("(c.password IS NULL OR c.password = '')")
-                        ->where('c.cid IN ?', $chunk);
-                    if ($query !== '') {
-                        $like = '%' . $query . '%';
-                        $chunkQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
-                    }
-                    $rows = $db->fetchAll($chunkQ);
-                    foreach ($rows as $r) {
-                        if (is_array($r)) {
-                            $allMatched[] = $r;
-                        }
+            $orphanCids = $ov['issueCids']['orphan_posts'] ?? [];
+            if ($orphanCids === []) {
+                return ['filter' => $filter, 'total' => 0, 'issueRows' => [], 'linkRows' => []];
+            }
+            $allMatched = [];
+            foreach (array_chunk($orphanCids, 500) as $chunk) {
+                $chunkQ = $db
+                    ->select(
+                        'c.cid',
+                        'c.title',
+                        'c.type',
+                        'm.seo_score',
+                        'm.readability_score',
+                        'm.incoming_links',
+                        'm.outgoing_links',
+                        'm.is_cornerstone'
+                    )
+                    ->from('table.contents AS c')
+                    ->join(
+                        'table.' . DatabaseMigrator::TABLE_META . ' AS m',
+                        'm.object_id = c.cid AND m.object_type = c.type',
+                        Db::LEFT_JOIN
+                    )
+                    ->where('c.type IN ?', ['post', 'page'])
+                    ->where('c.status = ?', 'publish')
+                    ->where('c.created <= ?', $now)
+                    ->where("(c.password IS NULL OR c.password = '')")
+                    ->where('c.cid IN ?', $chunk);
+                if ($query !== '') {
+                    $like = '%' . $query . '%';
+                    $chunkQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
+                }
+                $rows = $db->fetchAll($chunkQ);
+                foreach ($rows as $r) {
+                    if (is_array($r)) {
+                        $allMatched[] = $r;
                     }
                 }
-                usort($allMatched, static function (array $a, array $b): int {
-                    return (int) ($b['cid'] ?? 0) <=> (int) ($a['cid'] ?? 0);
-                });
-                $total = count($allMatched);
-                $linkRows = array_slice($allMatched, (max(1, $page) - 1) * max(1, $pageSize), max(1, $pageSize));
-
-                return [
-                    'filter' => $filter,
-                    'total' => $total,
-                    'issueRows' => [],
-                    'linkRows' => $linkRows
-                ];
-            } else {
-                $cntQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
-                $dataQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
             }
+            usort($allMatched, static function (array $a, array $b): int {
+                return (int) ($b['cid'] ?? 0) <=> (int) ($a['cid'] ?? 0);
+            });
+            $total = count($allMatched);
+            $linkRows = array_slice($allMatched, (max(1, $page) - 1) * max(1, $pageSize), max(1, $pageSize));
+
+            return [
+                'filter' => $filter,
+                'total' => $total,
+                'issueRows' => [],
+                'linkRows' => $linkRows
+            ];
         }
         if ($query !== '') {
             $like = '%' . $query . '%';
