@@ -141,7 +141,11 @@ include 'menu.php';
                         </div>
                         <?php if ($overview['deferred']): ?>
                             <div class="seokit-notice-banner" style="margin:12px 0 0;">
-                                检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无历史体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请管理员点击右上角「立即生成全站体检快照」按每批 300 篇游标同步扫描并写入缓存。
+                                <?php if ($overview['stale']): ?>
+                                    后台正在执行全站体检扫描，为避免重复扫描阻塞请求，请稍后刷新页面查看最新结果。
+                                <?php else: ?>
+                                    检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无历史体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请管理员点击右上角「立即生成全站体检快照」按每批 300 篇游标同步扫描并写入缓存。
+                                <?php endif; ?>
                             </div>
                         <?php else: ?>
                         <?php
@@ -547,6 +551,12 @@ include 'menu.php';
                                 <a class="btn btn-xs" href="<?php echo TextHelper::escHtml($panelBase . '&tab=links&filter=' . rawurlencode($filter)); ?>">重置</a>
                             <?php endif; ?>
                         </form>
+                        <?php if ($linksCtx['deferred'] === true): ?>
+                            <div class="seokit-synergy-box seokit-synergy-warn" style="margin-bottom:12px;">
+                                <strong>大型站点冷启动提示：</strong>当前站点尚未生成全站体检快照，为避免同步全表扫描拖慢页面，孤岛文章与死链诊断已延迟计算。
+                                <a class="btn btn-xs primary" style="margin-left:8px;" href="<?php echo TextHelper::escHtml($panelBase . '&tab=overview'); ?>">前往概览生成全站体检快照</a>
+                            </div>
+                        <?php endif; ?>
                         <?php if ($filter === 'issues'): ?>
                             <div class="typecho-table-wrap">
                                 <table class="typecho-list-table">

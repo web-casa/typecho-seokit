@@ -284,9 +284,34 @@ final class BackupRestoreService
             }
         }
 
-        // 4. Restore redirects (never allows external redirects via backup import)
+        // 4. Restore redirects (never allows external redirects via backup import;
+        //    pre-validate replace-mode batches in memory BEFORE deleting existing rules).
         if (isset($decoded['redirects']) && is_array($decoded['redirects'])) {
+            $useFastBatch = false;
             if ($mode === 'replace') {
+                $batchCandidates = [];
+                foreach ($decoded['redirects'] as $r) {
+                    if (!is_array($r)) {
+                        continue;
+                    }
+                    $code = (int) ($r['status_code'] ?? 301);
+                    if (!in_array($code, RedirectManager::VALID_STATUS_CODES, true)) {
+                        continue;
+                    }
+                    $isGone = $code === 410 || $code === 451;
+                    $sanTarget = $isGone ? '' : TextHelper::sanitizeUrl((string) ($r['target_url'] ?? ''), true);
+                    if (!$isGone && ($sanTarget === '' || $sanTarget[0] !== '/')) {
+                        continue;
+                    }
+                    $batchCandidates[] = [
+                        'source_path' => (string) ($r['source_path'] ?? ''),
+                        'match_type' => (string) ($r['match_type'] ?? 'exact'),
+                        'target_url' => $sanTarget,
+                        'status_code' => $code,
+                        'enabled' => (int) ($r['enabled'] ?? 1)
+                    ];
+                }
+                $useFastBatch = !RedirectManager::wouldRuleSetCycle($batchCandidates);
                 $db->query($db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS), Db::WRITE);
             }
             foreach ($decoded['redirects'] as $r) {
@@ -302,7 +327,7 @@ final class BackupRestoreService
                     (string) ($r['note'] ?? ''),
                     false,
                     (int) ($r['enabled'] ?? 1),
-                    $mode === 'replace'
+                    $useFastBatch
                 );
                 if ($res['ok']) {
                     $redirRestored++;
@@ -442,8 +467,14 @@ final class BackupRestoreService
                 )->from('table.' . DatabaseMigrator::TABLE_REDIRECTS))
                 : null;
 
+            $slot = $scopedTargets === null ? 'global' : 'scoped';
+            $otherSlot = $slot === 'global' ? 'scoped' : 'global';
+            $otherPath = self::snapshotFilePath($otherSlot);
+            $otherTsMs = is_file($otherPath) && !is_link($otherPath) ? self::readSnapshotTimestampMs($otherPath) : 0;
+            $nowMs = max((int) round(microtime(true) * 1000), $otherTsMs + 1);
             $snapshot = [
                 'ts' => time(),
+                'ts_ms' => $nowMs,
                 'reason' => TextHelper::substr(TextHelper::collapseWhitespace($reason), 0, 100),
                 'scoped' => $scopedTargets !== null ? 1 : 0,
                 'meta_rows' => $metaRows,
@@ -456,7 +487,7 @@ final class BackupRestoreService
             if (strlen($json) > 8388608) {
                 return ['ok' => false, 'message' => '当前站点元数据超出本地快照上限（8 MB）。'];
             }
-            $path = self::snapshotFilePath();
+            $path = self::snapshotFilePath($slot);
             if (is_link($path)) {
                 return ['ok' => false, 'message' => '快照路径异常（检测到符号链接）。'];
             }
@@ -603,17 +634,64 @@ final class BackupRestoreService
 
     public static function clearUndoSnapshot(): void
     {
-        $path = self::snapshotFilePath();
-        if (is_file($path) && !is_link($path)) {
-            @unlink($path);
+        foreach (['scoped', 'global'] as $slot) {
+            $path = self::snapshotFilePath($slot);
+            if (is_file($path) && !is_link($path)) {
+                @unlink($path);
+            }
         }
     }
 
-    private static function snapshotFilePath(): string
+    private static function snapshotFilePath(string $slot = 'active'): string
     {
         $root = defined('__TYPECHO_ROOT_DIR__') ? (string) constant('__TYPECHO_ROOT_DIR__') : '';
         $hash = hash('sha256', $root . '|seokit-undo-v1');
+        $base = rtrim(sys_get_temp_dir(), '/\\') . '/seokit-undo-' . substr($hash, 0, 16);
+        // Preserve legacy <base>.json path for global snapshots so upgrades never lose an existing global backup snapshot.
+        $globalPath = $base . '.json';
+        $scopedPath = $base . '-scoped.json';
 
-        return rtrim(sys_get_temp_dir(), '/\\') . '/seokit-undo-' . substr($hash, 0, 16) . '.json';
+        if ($slot === 'global') {
+            return $globalPath;
+        }
+        if ($slot === 'scoped') {
+            return $scopedPath;
+        }
+
+        $hasScoped = is_file($scopedPath) && !is_link($scopedPath);
+        $hasGlobal = is_file($globalPath) && !is_link($globalPath);
+        if ($hasScoped && $hasGlobal) {
+            $scopedTs = self::readSnapshotTimestampMs($scopedPath);
+            $globalTs = self::readSnapshotTimestampMs($globalPath);
+
+            return $globalTs > $scopedTs ? $globalPath : $scopedPath;
+        }
+        if ($hasScoped) {
+            return $scopedPath;
+        }
+
+        return $globalPath;
+    }
+
+    private static function readSnapshotTimestampMs(string $path): int
+    {
+        // Only read the leading 256 bytes where ts / ts_ms live so large 8MB snapshots are never re-parsed.
+        $fp = @fopen($path, 'rb');
+        if ($fp !== false) {
+            $head = fread($fp, 256);
+            @fclose($fp);
+            if (is_string($head)) {
+                if (preg_match('/"ts_ms"\s*:\s*(\d+)/', $head, $m) === 1) {
+                    return (int) $m[1];
+                }
+                if (preg_match('/"ts"\s*:\s*(\d+)/', $head, $m) === 1) {
+                    return (int) $m[1] * 1000;
+                }
+            }
+        }
+
+        $mtime = @filemtime($path);
+
+        return $mtime !== false ? $mtime * 1000 : 0;
     }
 }

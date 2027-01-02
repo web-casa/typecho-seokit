@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TypechoPlugin\SEOKit\Tests\Db;
 
+use TypechoPlugin\SEOKit\Service\BackupRestoreService;
 use TypechoPlugin\SEOKit\Service\ContentLifecycle;
 use TypechoPlugin\SEOKit\Service\LinkGraphService;
 use TypechoPlugin\SEOKit\Service\MetaRepository;
@@ -187,5 +188,66 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
         self::assertSame('Permanent Redirect', RedirectManager::redirectReason(308));
         self::assertSame('Gone', RedirectManager::redirectReason(410));
         self::assertSame('Unavailable For Legal Reasons', RedirectManager::redirectReason(451));
+    }
+
+    public function testOverlappingPrefixCycleQueryFlatteningAndBackupReplaceCycleGuard(): void
+    {
+        // Overlapping prefix + prefix cycle: /b/x -> /a/x and /a -> /b must be rejected.
+        self::assertTrue(RedirectManager::saveRule($this->db, '/b/x', 'prefix', '/a/x', 301)['ok']);
+        $overlapLoop = RedirectManager::saveRule($this->db, '/a', 'prefix', '/b', 301);
+        self::assertFalse($overlapLoop['ok']);
+
+        // Exact chain flattening must preserve target ?query#fragment.
+        self::assertTrue(RedirectManager::saveRule($this->db, '/chain-c', 'exact', '/chain-d?lang=zh#top', 301)['ok']);
+        self::assertTrue(RedirectManager::saveRule($this->db, '/chain-e', 'exact', '/chain-c', 301)['ok']);
+        $flattened = RedirectManager::matchRule($this->db, '/chain-e');
+        self::assertNotNull($flattened);
+        self::assertSame('/chain-d?lang=zh#top', $flattened['target_url']);
+
+        // Full backup import in replace mode must reject cyclic redirects instead of writing them blindly.
+        $cyclicBackup = json_encode([
+            'format' => BackupRestoreService::BACKUP_FORMAT,
+            'version' => '1.2.1',
+            'redirects' => [
+                [
+                    'source_path' => '/loop-a',
+                    'match_type' => 'exact',
+                    'target_url' => '/loop-b',
+                    'status_code' => 301,
+                    'enabled' => 1
+                ],
+                [
+                    'source_path' => '/loop-b',
+                    'match_type' => 'exact',
+                    'target_url' => '/loop-a',
+                    'status_code' => 301,
+                    'enabled' => 1
+                ]
+            ]
+        ]);
+        self::assertIsString($cyclicBackup);
+        $importRes = BackupRestoreService::importFullBackup($this->db, $cyclicBackup, 'replace');
+        self::assertTrue($importRes['ok']);
+        $ruleA = RedirectManager::matchRule($this->db, '/loop-a');
+        $ruleB = RedirectManager::matchRule($this->db, '/loop-b');
+        self::assertFalse($ruleA !== null && $ruleB !== null);
+
+        // Dual-slot undo snapshot: scoped bulk snapshot must not overwrite underlying global backup snapshot.
+        $cid = $this->insertContent(['title' => '双槽快照文章', 'slug' => 'dual-slot']);
+        $scopedRes = BackupRestoreService::saveUndoSnapshot($this->db, '批量编辑', [
+            ['object_type' => 'post', 'object_id' => $cid]
+        ]);
+        self::assertTrue($scopedRes['ok']);
+        $info1 = BackupRestoreService::getUndoSnapshotInfo();
+        self::assertNotNull($info1);
+        self::assertSame('批量编辑', $info1['reason']);
+        $rb1 = BackupRestoreService::rollbackUndoSnapshot($this->db);
+        self::assertTrue($rb1['ok']);
+        // After consuming scoped snapshot, global backup snapshot remains available!
+        $info2 = BackupRestoreService::getUndoSnapshotInfo();
+        self::assertNotNull($info2);
+        self::assertTrue($info2['hasRedirects']);
+        BackupRestoreService::clearUndoSnapshot();
+        self::assertNull(BackupRestoreService::getUndoSnapshotInfo());
     }
 }

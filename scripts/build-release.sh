@@ -47,7 +47,15 @@ with zipfile.ZipFile(sys.argv[1]) as zf:
     if bad:
         print("\n".join(bad))
         sys.exit(1)
-    required = ["SEOKit/Plugin.php", "SEOKit/PublicAction.php", "SEOKit/AdminAction.php", "SEOKit/panel.php", "SEOKit/assets/admin.css", "SEOKit/assets/editor.js"]
+    required = [
+        "SEOKit/Plugin.php",
+        "SEOKit/PublicAction.php",
+        "SEOKit/AdminAction.php",
+        "SEOKit/panel.php",
+        "SEOKit/Service/WriteOnlyPassword.php",
+        "SEOKit/assets/admin.css",
+        "SEOKit/assets/editor.js",
+    ]
     missing = [r for r in required if r not in names]
     if missing:
         print("MISSING: " + ", ".join(missing))

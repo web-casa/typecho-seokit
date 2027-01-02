@@ -496,7 +496,7 @@ final class HealthAuditService
             }
         }
 
-        $lock = PublicCache::acquireLock('health_audit_scan', !$forceRefresh);
+        $lock = PublicCache::acquireLock('health_audit_scan', false);
         if ($lock === false) {
             $staleRaw = PublicCache::get(
                 self::CACHE_NS_OVERVIEW_LATEST,
@@ -628,6 +628,29 @@ final class HealthAuditService
             return $sel;
         };
 
+        // Fast path: default unfiltered listing (and wildcard-free search) uses direct SQL COUNT + pagination
+        // instead of loading all published contents into PHP memory.
+        if ($issue === '' && !$hasWildcard) {
+            $cntSel = $db
+                ->select(['COUNT(*)' => 'cnt'])
+                ->from('table.contents')
+                ->where('type IN ?', ['post', 'page'])
+                ->where('status = ?', 'publish')
+                ->where('created <= ?', $now)
+                ->where("(password IS NULL OR password = '')");
+            if ($sqlNeedle !== '') {
+                $like = '%' . $sqlNeedle . '%';
+                $cntSel->where('(title LIKE ? OR slug LIKE ?)', $like, $like);
+            }
+            $cntObj = $db->fetchObject($cntSel);
+            $total = is_object($cntObj) ? (int) $cntObj->cnt : 0;
+            $rows = $total > 0
+                ? $db->fetchAll($buildBaseSelect()->order('cid', Db::SORT_DESC)->page($page, $pageSize))
+                : [];
+
+            return ['total' => $total, 'rows' => $rows];
+        }
+
         $allMatches = [];
         if ($issue !== '') {
             $dataset = self::loadOrBuildDataset($db, $options, $now, false, true);
@@ -697,8 +720,16 @@ final class HealthAuditService
             return $paged;
         }
 
-        // Single scan fallback behind shared single-flight lock when link chunk cache is cold or unwritable.
-        $lock = PublicCache::acquireLock('health_audit_scan', true);
+        // On large cold-start sites without cached link chunks, defer to explicit overview scan.
+        if (self::countPublicContents($db, $now) > self::COLD_START_DEFER_THRESHOLD) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        // Single scan fallback behind non-blocking single-flight lock so UI reads never stall behind an active scan.
+        $lock = PublicCache::acquireLock('health_audit_scan', false);
+        if ($lock === false) {
+            return ['total' => 0, 'rows' => []];
+        }
         try {
             $afterLock = self::readChunkedLinkIssues($fingerprint, $queryLower, $page, $pageSize);
             if ($afterLock !== null) {
@@ -746,6 +777,27 @@ final class HealthAuditService
     }
 
     /**
+     * Check whether the site is currently in large-site cold-start deferred mode with no ready audit snapshot.
+     */
+    public static function isAuditSnapshotDeferred(
+        Db $db,
+        Options $options,
+        ?int $now = null,
+        int $deferThreshold = self::COLD_START_DEFER_THRESHOLD
+    ): bool {
+        $now = $now ?? time();
+        if ($deferThreshold < 0) {
+            return false;
+        }
+        $fingerprint = self::buildAuditFingerprint($db, $options, $now);
+        if (PublicCache::get(self::CACHE_NS_LINKS_META, $fingerprint, self::SNAPSHOT_TTL_SECONDS) !== null) {
+            return false;
+        }
+
+        return self::countPublicContents($db, $now) > $deferThreshold;
+    }
+
+    /**
      * Store link issues in bounded 500-row chunks so cached page reads never decode the entire array at once.
      *
      * @param array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}> $linkIssues
@@ -771,13 +823,15 @@ final class HealthAuditService
                 $allOk = false;
             }
         }
+        if (!$allOk) {
+            return false;
+        }
         $metaJson = json_encode(['total' => count($linkIssues), 'chunks' => count($chunks)]);
         if (!is_string($metaJson)) {
             return false;
         }
-        $metaSaved = PublicCache::put(self::CACHE_NS_LINKS_META, $fingerprint, $metaJson, self::SNAPSHOT_TTL_SECONDS);
 
-        return $allOk && $metaSaved;
+        return PublicCache::put(self::CACHE_NS_LINKS_META, $fingerprint, $metaJson, self::SNAPSHOT_TTL_SECONDS);
     }
 
     /**

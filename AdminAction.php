@@ -80,6 +80,7 @@ final class AdminAction extends Widget implements ActionInterface
                 $this->handleAiDraft($user);
                 break;
             case 'bulk_save_post_meta':
+                $this->requireRole($user, 'editor');
                 $this->handleBulkSavePostMeta($user);
                 break;
             case 'save_term_meta':
@@ -375,7 +376,6 @@ final class AdminAction extends Widget implements ActionInterface
         $siteUrl = $resolver->siteUrl() ?? '';
 
         $allowedRows = [];
-        $snapshotTargets = [];
         $denied = 0;
 
         foreach ($items as $cidKey => $item) {
@@ -402,17 +402,11 @@ final class AdminAction extends Widget implements ActionInterface
                 continue;
             }
             $allowedRows[] = ['cid' => $cid, 'type' => $type, 'row' => $row, 'item' => $item];
-            $snapshotTargets[] = ['object_type' => $type, 'object_id' => $cid];
         }
 
-        if ($snapshotTargets !== []) {
-            BackupRestoreService::saveUndoSnapshot($db, '批量编辑 SEO 元数据', $snapshotTargets);
-        }
-
-        $saved = 0;
+        $pendingWrites = [];
+        $snapshotTargets = [];
         $unchanged = 0;
-        $updatedCids = [];
-        $config = ConfigManager::load($options);
         foreach ($allowedRows as $entry) {
             $cid = $entry['cid'];
             $type = $entry['type'];
@@ -452,6 +446,35 @@ final class AdminAction extends Widget implements ActionInterface
                 $unchanged++;
                 continue;
             }
+
+            $pendingWrites[] = [
+                'cid' => $cid,
+                'type' => $type,
+                'row' => $row,
+                'before' => $before,
+                'patch' => $patch
+            ];
+            $snapshotTargets[] = ['object_type' => $type, 'object_id' => $cid];
+        }
+
+        if ($snapshotTargets !== []) {
+            $snap = BackupRestoreService::saveUndoSnapshot($db, '批量编辑 SEO 元数据', $snapshotTargets);
+            if (!$snap['ok']) {
+                $this->redirectPanel('bulk', '无法生成撤销快照，已中止批量保存：' . $snap['message'], 'error');
+
+                return;
+            }
+        }
+
+        $saved = 0;
+        $updatedCids = [];
+        $config = ConfigManager::load($options);
+        foreach ($pendingWrites as $pending) {
+            $cid = $pending['cid'];
+            $type = $pending['type'];
+            $row = $pending['row'];
+            $before = $pending['before'];
+            $patch = $pending['patch'];
 
             $mergedMeta = array_merge($before, $patch);
             $focusKw = (string) ($mergedMeta['focus_kw'] ?? '');
@@ -502,7 +525,8 @@ final class AdminAction extends Widget implements ActionInterface
         if ($denied > 0) {
             $parts[] = sprintf('无权跳过 %d 条', $denied);
         }
-        $msg = implode('，', $parts) . '（可在「工具与备份」一键撤销）。';
+        $suffix = $saved > 0 ? '（可在「工具与备份」一键撤销）。' : '。';
+        $msg = implode('，', $parts) . $suffix;
         $this->redirectPanel('bulk', $msg, $denied > 0 && $saved === 0 ? 'error' : 'success');
     }
 

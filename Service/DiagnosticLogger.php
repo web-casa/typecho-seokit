@@ -91,7 +91,7 @@ final class DiagnosticLogger
     {
         $clean = TextHelper::collapseWhitespace(TextHelper::cleanUtf8($message));
         $patterns = [
-            '/Bearer\s+[A-Za-z0-9._\-]{8,}/i' => 'Bearer [REDACTED]',
+            '/Bearer\s+[A-Za-z0-9._~+\/=\-]{8,}/i' => 'Bearer [REDACTED]',
             '/\bsk-[A-Za-z0-9_\-]{8,}\b/i' => '[REDACTED_KEY]',
             '/\bAIza[0-9A-Za-z\-_]{20,}\b/' => '[REDACTED_KEY]',
             '/\bxox[baprs]-[0-9A-Za-z\-]{10,}\b/' => '[REDACTED_KEY]',

@@ -18,6 +18,11 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  */
 final class PublicCache
 {
+    public static function currentVersion(): int
+    {
+        return self::readVersion();
+    }
+
     public static function bumpVersion(): void
     {
         try {

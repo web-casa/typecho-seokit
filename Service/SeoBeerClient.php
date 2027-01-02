@@ -217,7 +217,7 @@ final class SeoBeerClient
                     'token' => $token,
                     'vendor' => self::sanitizeText($c['vendor'] ?? '', 40),
                     'purpose' => self::sanitizeText($c['purpose'] ?? '', 40),
-                    'respectsRobotsTxt' => (bool) ($c['respectsRobotsTxt'] ?? false)
+                    'respectsRobotsTxt' => ConfigManager::toFlag($c['respectsRobotsTxt'] ?? 0) === 1
                 ];
             }
         }

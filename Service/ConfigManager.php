@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace TypechoPlugin\SEOKit\Service;
 
+use Throwable;
+use Typecho\Common;
+use Typecho\Config;
+use Typecho\Db;
 use Typecho\Plugin\Exception as PluginException;
-use Utils\Helper;
 use Widget\Options;
 
 if (!defined('__TYPECHO_ROOT_DIR__')) {
@@ -15,7 +18,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 final class ConfigManager
 {
     public const PLUGIN_NAME = 'SEOKit';
-    public const VERSION = '1.2.0';
+    public const VERSION = '1.2.1';
     public const SCHEMA_VERSION = 3;
 
     public const UI_MODES = ['simple', 'advanced'];
@@ -454,6 +457,52 @@ final class ConfigManager
     }
 
     /**
+     * Persist normalized plugin config safely without Typecho Query::rows() #param:N# double substitution.
+     *
+     * @param array<string, mixed> $normalized
+     * @throws PluginException
+     */
+    public static function saveToDb(array $normalized): void
+    {
+        $useJson = version_compare(Common::VERSION, '1.3.0', '>=');
+        $encoded = $useJson
+            ? json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            : serialize($normalized);
+        if (!is_string($encoded) || $encoded === '') {
+            throw new PluginException('无法编码 SEOKit 插件配置。');
+        }
+
+        $db = Db::get();
+        $name = 'plugin:' . self::PLUGIN_NAME;
+        $row = $db->fetchRow(
+            $db->select('name')->from('table.options')->where('name = ? AND user = ?', $name, 0)->limit(1)
+        );
+        if (is_array($row)) {
+            $q = $db->update('table.options');
+            $q
+                ->expression('value', $q->quoteValue($encoded), false)
+                ->where('name = ? AND user = ?', $name, 0);
+            $db->query($q);
+        } else {
+            $q = $db->insert('table.options');
+            $q
+                ->expression('name', $q->quoteValue($name), false)
+                ->expression('value', $q->quoteValue($encoded), false)
+                ->expression('user', $q->quoteValue(0), false);
+            $db->query($q);
+        }
+
+        try {
+            $pluginConfig = Options::alloc()->plugin(self::PLUGIN_NAME);
+            if ($pluginConfig instanceof Config) {
+                $pluginConfig->setDefault($normalized, true);
+            }
+        } catch (Throwable $e) {
+            // Options widget may not be initialized or may not have loaded plugin:SEOKit yet.
+        }
+    }
+
+    /**
      * Unified configuration persistence path shared by normal save, JSON import, and full backup restore.
      * Synchronizes routes, disables conflicting optional flags so config reflects actual ownership,
      * persists options, and bumps the public output cache version.
@@ -483,7 +532,7 @@ final class ConfigManager
                 }
             }
         }
-        Helper::configPlugin(self::PLUGIN_NAME, $normalized);
+        self::saveToDb($normalized);
         PublicCache::bumpVersion();
         if ($invalidateEcosystem) {
             EcosystemBridge::purgeSpeedKitAll();

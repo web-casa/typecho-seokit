@@ -134,23 +134,7 @@ final class RedirectManager
                 ];
             }
             if (!$isExternal) {
-                $suffixParts = '';
-                $qPos = strpos($targetUrl, '?');
-                $hPos = strpos($targetUrl, '#');
-                $cutPos = false;
-                if ($qPos !== false && $hPos !== false) {
-                    $cutPos = min($qPos, $hPos);
-                } elseif ($qPos !== false) {
-                    $cutPos = $qPos;
-                } elseif ($hPos !== false) {
-                    $cutPos = $hPos;
-                }
-                if ($cutPos !== false) {
-                    $suffixParts = substr($targetUrl, $cutPos);
-                    $targetPathOnly = substr($targetUrl, 0, $cutPos);
-                } else {
-                    $targetPathOnly = $targetUrl;
-                }
+                [$targetPathOnly, $suffixParts] = self::splitPathAndSuffix($targetUrl);
                 $normPath = TextHelper::normalizePath($targetPathOnly);
                 $normTarget = $normPath . $suffixParts;
                 if ($normPath === $sourcePath && $suffixParts === '') {
@@ -444,16 +428,11 @@ final class RedirectManager
             if (
                 (string) ($rule['match_type'] ?? 'exact') === 'prefix'
                 && $target !== $rawFixedTarget
-                && $target[0] === '/'
+                && self::isReverseRedirectLoop($db, $target, $localPath)
             ) {
-                $resolvedPathOnly = TextHelper::normalizePath($target);
-                $revRule = self::matchRule($db, $resolvedPathOnly);
-                if (
-                    is_array($revRule)
-                    && (string) ($revRule['match_type'] ?? '') === 'exact'
-                    && TextHelper::normalizePath((string) ($revRule['target_url'] ?? '')) === $localPath
-                ) {
-                    $target = $rawFixedTarget;
+                $target = $rawFixedTarget;
+                if (self::isReverseRedirectLoop($db, $target, $localPath)) {
+                    return;
                 }
             }
             $location = $target[0] === '/' ? $resolver->absolutize($target) : TextHelper::sanitizeUrl($target, false);
@@ -616,31 +595,31 @@ final class RedirectManager
     }
 
     /**
-     * Indexed O(1)-exact / descending-prefix cycle check preserving 410/451/external terminal rules.
-     * Only probes the changed rule and direct prefix neighbors instead of rescanning the full table.
+     * In-memory indexed cycle & runaway-chain detector for any set of redirect rules.
+     * When $focusSource is provided (single-rule save), scopes probes to the candidate rule and its
+     * direct/overlapping prefix neighbors so unrelated pre-existing rules are never rescanned.
+     *
+     * @param array<int, array<string, mixed>> $rules
      */
-    private static function hasCrossRuleCycle(Db $db, string $sourcePath, string $matchType, string $targetUrl): bool
-    {
-        try {
-            $all = $db->fetchAll(
-                $db
-                    ->select('source_path', 'match_type', 'target_url', 'status_code')
-                    ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
-                    ->where('enabled = ?', 1)
-            );
-        } catch (Throwable $e) {
-            return false;
-        }
-
+    public static function wouldRuleSetCycle(
+        array $rules,
+        ?string $focusSource = null,
+        ?string $focusMatchType = null
+    ): bool {
         $exactMap = [];
         $prefixList = [];
-        $addRule = static function (string $src, string $mt, string $tgt, int $code) use (
-            &$exactMap,
-            &$prefixList
-        ): void {
-            if ($src === '/') {
-                return;
+
+        foreach ($rules as $r) {
+            if (array_key_exists('enabled', $r) && (int) $r['enabled'] !== 1) {
+                continue;
             }
+            $src = TextHelper::normalizePath((string) ($r['source_path'] ?? ''));
+            if ($src === '/') {
+                continue;
+            }
+            $mt = (string) ($r['match_type'] ?? 'exact') === 'prefix' ? 'prefix' : 'exact';
+            $tgt = (string) ($r['target_url'] ?? '');
+            $code = (int) ($r['status_code'] ?? 301);
             $entry = [
                 'source_path' => $src,
                 'match_type' => $mt,
@@ -653,22 +632,11 @@ final class RedirectManager
             } else {
                 $prefixList[] = $entry;
             }
-        };
-
-        foreach ($all as $r) {
-            if (!is_array($r)) {
-                continue;
-            }
-            $src = TextHelper::normalizePath((string) ($r['source_path'] ?? ''));
-            $mt = (string) ($r['match_type'] ?? 'exact');
-            $tgt = (string) ($r['target_url'] ?? '');
-            $code = (int) ($r['status_code'] ?? 301);
-            if ($src === $sourcePath && $mt === $matchType) {
-                continue;
-            }
-            $addRule($src, $mt, $tgt, $code);
         }
-        $addRule($sourcePath, $matchType, $targetUrl, 301);
+
+        if ($exactMap === [] && $prefixList === []) {
+            return false;
+        }
 
         usort($prefixList, static function (array $a, array $b): int {
             return strlen($b['source_path']) <=> strlen($a['source_path']);
@@ -688,37 +656,129 @@ final class RedirectManager
             return null;
         };
 
-        $probes = [$sourcePath];
-        if ($matchType === 'prefix') {
-            $probes[] = rtrim($sourcePath, '/') . '/__seokit_probe';
-            $prefixSlash = rtrim($sourcePath, '/') . '/';
+        $probeSet = [];
+        $projectionSources = [];
+        if ($focusSource !== null) {
+            $focusNorm = TextHelper::normalizePath($focusSource);
+            $probeSet[$focusNorm] = true;
+            if ($focusMatchType === 'prefix') {
+                $probeSet[rtrim($focusNorm, '/') . '/__seokit_probe'] = true;
+                $focusSlash = rtrim($focusNorm, '/') . '/';
+                foreach ($exactMap as $ex) {
+                    if ($ex['terminal'] === false && strpos($ex['target_url'], $focusSlash) === 0) {
+                        $probeSet[$ex['source_path']] = true;
+                    }
+                }
+                foreach ($prefixList as $pr) {
+                    if ($pr['source_path'] === $focusNorm && $pr['terminal'] === false) {
+                        $projectionSources[] = $pr;
+                    } elseif ($pr['terminal'] === false && strpos($pr['target_url'], $focusSlash) === 0) {
+                        $probeSet[$pr['source_path']] = true;
+                        $probeSet[rtrim($pr['source_path'], '/') . '/__seokit_probe'] = true;
+                    }
+                }
+            } elseif (isset($exactMap[$focusNorm]) && $exactMap[$focusNorm]['terminal'] === false) {
+                $probeSet[TextHelper::normalizePath(self::stripUrlSuffix($exactMap[$focusNorm]['target_url']))] = true;
+            }
+        } else {
             foreach ($exactMap as $ex) {
-                if (!$ex['terminal'] && strpos($ex['target_url'], $prefixSlash) === 0) {
-                    $probes[] = $ex['source_path'];
+                if ($ex['terminal'] === false) {
+                    $probeSet[$ex['source_path']] = true;
                 }
             }
-        } elseif ($targetUrl !== '' && $targetUrl[0] === '/') {
-            $probes[] = TextHelper::normalizePath($targetUrl);
+            foreach ($prefixList as $pr) {
+                if ($pr['terminal'] === false) {
+                    $probeSet[$pr['source_path']] = true;
+                    $probeSet[rtrim($pr['source_path'], '/') . '/__seokit_probe'] = true;
+                    $projectionSources[] = $pr;
+                }
+            }
         }
-        $probes = array_values(array_unique($probes));
 
-        foreach ($probes as $start) {
-            $visited = [];
+        // Overlapping prefix boundary projection: if prefix p1 (/a -> /b) maps into another rule r2 (/b/x -> /a/x),
+        // project r2's source back through p1 (/a/x) so prefix+prefix overlapping cycles are caught.
+        $projectedCount = 0;
+        foreach ($projectionSources as $p1) {
+            if ($projectedCount >= 4000) {
+                break;
+            }
+            $tgtBase = rtrim(TextHelper::normalizePath(self::stripUrlSuffix($p1['target_url'])), '/');
+            if ($tgtBase === '') {
+                continue;
+            }
+            $tgtSlash = $tgtBase . '/';
+            $tgtBaseLen = strlen($tgtBase);
+            $src1Trim = rtrim($p1['source_path'], '/');
+
+            foreach ($exactMap as $r2) {
+                if (strpos($r2['source_path'], $tgtSlash) === 0) {
+                    $projected = $src1Trim . substr($r2['source_path'], $tgtBaseLen);
+                    if (!isset($probeSet[$projected])) {
+                        $probeSet[$projected] = true;
+                        $projectedCount++;
+                        if ($projectedCount >= 4000) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if ($projectedCount >= 4000) {
+                break;
+            }
+            foreach ($prefixList as $r2) {
+                if (strpos($r2['source_path'], $tgtSlash) === 0) {
+                    $projected = $src1Trim . substr($r2['source_path'], $tgtBaseLen);
+                    if (!isset($probeSet[$projected])) {
+                        $probeSet[$projected] = true;
+                        $projectedCount++;
+                    }
+                    $subProbe = rtrim($projected, '/') . '/__seokit_probe';
+                    if (!isset($probeSet[$subProbe])) {
+                        $probeSet[$subProbe] = true;
+                        $projectedCount++;
+                    }
+                    if ($projectedCount >= 4000) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        /** @var array<string, int> $remHops */
+        $remHops = [];
+        foreach (array_keys($probeSet) as $start) {
+            /** @var array<string, int> $visiting */
+            $visiting = [];
+            /** @var array<int, string> $trail */
+            $trail = [];
             $cur = $start;
+            $tailHops = 0;
+
             for ($hop = 0; $hop < 12; $hop++) {
-                if (isset($visited[$cur])) {
+                if (isset($visiting[$cur])) {
                     return true;
                 }
-                $visited[$cur] = true;
+                if (isset($remHops[$cur])) {
+                    if (($hop + $remHops[$cur]) > 10) {
+                        return true;
+                    }
+                    $tailHops = $remHops[$cur] + 1;
+                    break;
+                }
+                $visiting[$cur] = $hop;
+                $trail[] = $cur;
+
                 $hit = $matchFromIndex($cur);
                 if ($hit === null || $hit['terminal'] === true) {
+                    $tailHops = 0;
                     break;
                 }
                 $next = self::resolveMatchedTarget($hit, $cur);
                 if ($next === '' || $next[0] !== '/') {
+                    $tailHops = 0;
                     break;
                 }
-                $nextNorm = TextHelper::normalizePath($next);
+                $nextNorm = TextHelper::normalizePath(self::stripUrlSuffix($next));
                 if (
                     $hop >= 10
                     || strlen($nextNorm) > 500
@@ -728,9 +788,57 @@ final class RedirectManager
                 }
                 $cur = $nextNorm;
             }
+
+            $steps = $tailHops;
+            for ($i = count($trail) - 1; $i >= 0; $i--) {
+                $node = $trail[$i];
+                if (!isset($remHops[$node])) {
+                    $remHops[$node] = $steps;
+                }
+                $steps++;
+            }
         }
 
         return false;
+    }
+
+    /**
+     * Indexed cross-rule cycle check combining existing enabled DB rules with the candidate rule.
+     */
+    private static function hasCrossRuleCycle(Db $db, string $sourcePath, string $matchType, string $targetUrl): bool
+    {
+        try {
+            $all = $db->fetchAll(
+                $db
+                    ->select('source_path', 'match_type', 'target_url', 'status_code')
+                    ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                    ->where('enabled = ?', 1)
+            );
+        } catch (Throwable $e) {
+            return false;
+        }
+
+        $rules = [];
+        foreach ($all as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $src = TextHelper::normalizePath((string) ($r['source_path'] ?? ''));
+            $mt = (string) ($r['match_type'] ?? 'exact');
+            if ($src === $sourcePath && $mt === $matchType) {
+                continue;
+            }
+            $rules[] = $r;
+        }
+        $rules[] = [
+            'source_path' => $sourcePath,
+            'match_type' => $matchType,
+            'target_url' => $targetUrl,
+            'status_code' => 301,
+            'enabled' => 1
+        ];
+
+        return self::wouldRuleSetCycle($rules, $sourcePath, $matchType);
     }
 
     private static function resolveChainTarget(Db $db, string $sourcePath, string $initialTarget): ?string
@@ -741,12 +849,14 @@ final class RedirectManager
 
         while ($hops < 10) {
             $hops++;
-            if (isset($visited[$current])) {
+            [$curPathRaw, $curSuffix] = self::splitPathAndSuffix($current);
+            $curPath = TextHelper::normalizePath($curPathRaw);
+            if (isset($visited[$curPath])) {
                 return null;
             }
-            $visited[$current] = true;
+            $visited[$curPath] = true;
 
-            $hash = self::pathHash('exact', $current);
+            $hash = self::pathHash('exact', $curPath);
             $next = $db->fetchRow(
                 $db
                     ->select('source_path', 'target_url', 'status_code')
@@ -754,21 +864,69 @@ final class RedirectManager
                     ->where('enabled = ? AND match_type = ? AND path_hash = ?', 1, 'exact', $hash)
                     ->limit(1)
             );
-            if (!is_array($next) || (string) ($next['source_path'] ?? '') !== $current) {
-                break;
+            if (!is_array($next) || (string) ($next['source_path'] ?? '') !== $curPath) {
+                return $curPath . $curSuffix;
             }
             $nextStatus = (int) ($next['status_code'] ?? 301);
             if ($nextStatus === 410 || $nextStatus === 451) {
-                break;
+                return $curPath . $curSuffix;
             }
             $nextTarget = (string) ($next['target_url'] ?? '');
             if ($nextTarget === '' || $nextTarget[0] !== '/') {
-                return $nextTarget !== '' ? $nextTarget : $current;
+                return $nextTarget !== '' ? $nextTarget : $curPath . $curSuffix;
             }
-            $current = TextHelper::normalizePath($nextTarget);
+            [$nextPathRaw, $nextSuffix] = self::splitPathAndSuffix($nextTarget);
+            $current = TextHelper::normalizePath($nextPathRaw) . $nextSuffix;
         }
 
         return $current;
+    }
+
+    /**
+     * Split a local URL into [pathPart, queryAndOrFragmentSuffix].
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function splitPathAndSuffix(string $url): array
+    {
+        $qPos = strpos($url, '?');
+        $hPos = strpos($url, '#');
+        $cutPos = false;
+        if ($qPos !== false && $hPos !== false) {
+            $cutPos = min($qPos, $hPos);
+        } elseif ($qPos !== false) {
+            $cutPos = $qPos;
+        } elseif ($hPos !== false) {
+            $cutPos = $hPos;
+        }
+        if ($cutPos === false) {
+            return [$url, ''];
+        }
+
+        return [substr($url, 0, $cutPos), substr($url, $cutPos)];
+    }
+
+    private static function stripUrlSuffix(string $url): string
+    {
+        return self::splitPathAndSuffix($url)[0];
+    }
+
+    private static function isReverseRedirectLoop(Db $db, string $target, string $localPath): bool
+    {
+        if ($target === '' || $target[0] !== '/') {
+            return false;
+        }
+        $resolvedPathOnly = TextHelper::normalizePath(self::stripUrlSuffix($target));
+        $revRule = self::matchRule($db, $resolvedPathOnly);
+        if (!is_array($revRule)) {
+            return false;
+        }
+        $revTarget = self::resolveMatchedTarget($revRule, $resolvedPathOnly);
+        if ($revTarget === '' || $revTarget[0] !== '/') {
+            return false;
+        }
+
+        return TextHelper::normalizePath(self::stripUrlSuffix($revTarget)) === $localPath;
     }
 
     private static function isNoisyAssetPath(string $path): bool

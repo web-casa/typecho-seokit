@@ -237,12 +237,15 @@ final class LlmsTxtGenerator
         }
 
         $modified = max((int) ($metaRow['created'] ?? 0), (int) ($metaRow['modified'] ?? 0));
-        $fp = PublicCache::buildFingerprint(
-            $db,
-            $config,
-            'md_' . $cid . ':' . $modified . ':' . md5((string) json_encode($fields)),
-            $now
-        );
+        $fp = hash('sha256', implode('|', [
+            'v' . (string) PublicCache::currentVersion(),
+            'cid:' . (string) $cid,
+            'mod:' . (string) $modified,
+            'url:' . $selfUrl,
+            'mupd:' . (string) (int) ($meta['updated_at'] ?? 0),
+            'geo:' . md5((string) ($meta['geo_summary'] ?? '') . '|' . (string) ($meta['geo_takeaways'] ?? '')),
+            'fld:' . md5((string) json_encode($fields))
+        ]));
         $md = PublicCache::remember('md', $fp, 3600, static function () use ($db, $options, $cid, $now): string {
             return self::renderSingleMarkdown($db, $options, $cid, $now) ?? '';
         });
@@ -319,7 +322,7 @@ final class LlmsTxtGenerator
         $offset = (int) $options->timezone;
         $published = TextHelper::formatW3cDatetime((int) $row['created'], $offset);
         $modified = TextHelper::formatW3cDatetime(max((int) $row['created'], (int) $row['modified']), $offset);
-        $author = TextHelper::trim((string) ($row['author_name'] ?? ''));
+        $author = TextHelper::collapseWhitespace((string) ($row['author_name'] ?? ''));
         $rawBody = TextHelper::cleanUtf8((string) ($row['text'] ?? ''));
         if (strpos($rawBody, '<!--markdown-->') === 0) {
             $rawBody = substr($rawBody, 15);

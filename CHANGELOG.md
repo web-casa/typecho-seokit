@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本规范，兼容 PHP `7.4 ~ 8.6` 与 Typecho `v1.2.1` / `v1.3.0` / `master` (`1.3.1-rc`)。
 
+## v1.2.1 (2027-01-02)
+
+### 安全与数据可靠性修复
+- **只写密码输入与防 `#param:0#` 二次替换损坏**：新增 `Service/WriteOnlyPassword.php`（继承 `Password`，覆盖 `input()` / `value()` / `inputValue()` 强制输出 `value=""` 与 `autocomplete="new-password"`），将 `aiApiKey` 与 `baiduPushToken` 替换为只写密码框，消除后台设置页回显密钥的风险；新增 `ConfigManager::saveToDb()` 改用 `Query::expression()` + `quoteValue()` 并在内存中同步更新 `Options::alloc()` 缓存，同时替换 `persistAndSyncRoutes()` 与 `Plugin::configHandle($isInit)` 中的 `Helper::configPlugin()`，彻底消除字面量 `#param:0#` 引发的二次替换损坏。
+- **停用数据策略提示文案修正**：更新 `SettingsFormRenderer` 中 `dropDataOnDeactivate` 标签与说明，明确区分“保留 `seokit_*` 数据表（元数据、内链、重定向与 404 日志）”与“Typecho 核心在禁用插件时会按原生机制清除 `plugin:SEOKit` 插件选项行”。
+- **全量备份 `replace` 模式环路预检与重叠前缀死循环拦截**：`RedirectManager::wouldRuleSetCycle()` 引入重叠前缀子路径投影与记忆化函数图遍历，拦截 `/b/x → /a/x` + `/a → /b` 等重叠 `prefix` 死循环；`BackupRestoreService::importFullBackup()` 在 `replace` 模式下先整批内存无环预检，检测到环路自动回退逐条校验；`dispatch()` 单跳回环兜底扩展至任意反向匹配规则；`resolveChainTarget()` 链扁平化完整保留目标 `?query#fragment`。
+- **HTML → Markdown 协议白名单与表格实体保护**：`HtmlToMarkdownConverter::sanitizeResolvedUrl()` 在相对路径拼接前显式识别全部 URI Scheme，正确保留 `mailto:` / `tel:` 并拒绝 `ftp:` 等非白名单协议，同时完整保留相对 URL 的 `?query#fragment` 与纯页内 `#anchor`；GFM 表格转换结果纳入占位符保护，避免单元格内 `<code>&lt;div&gt;</code>` 被二次剥离。
+- **批量编辑权限与双槽位撤销快照**：`AdminAction` 为 `bulk_save_post_meta` 补齐 `editor` 角色门禁，仅针对实际变更行生成快照并在快照失败时中止入库；`BackupRestoreService` 拆分全局备份与局部批量编辑双槽位快照，防止批量编辑覆盖未消费的全局恢复快照。
+
+### 性能与前台/工作台打磨
+- **默认批量编辑 SQL 分页与非阻塞体检读锁**：`HealthAuditService::queryBulkContents()` 默认列表改走 SQL `COUNT(*) + page()` 分页；体检与死链读路径统一改为非阻塞 `flock`，锁忙时立即返回 7 天旧快照或降级摘要；大站冷启动时「内链与孤岛」页签展示明确的待扫描引导。
+- **单篇 Markdown $O(1)$ 缓存指纹**：`LlmsTxtGenerator::getCachedSingleMarkdown()` 改用 `PublicCache::currentVersion()` + 单篇维度指纹，消除全表聚合查询；作者 Frontmatter 折叠换行符。
+- **前台 `<head>` 与基础健壮性**：`HeadManager` 补齐 `%%date%%` / `%%modified%%` / 站点时区 `%%currentyear%%` 变量、修复 `/{directory}.html` 独立页 `noindex` 自检基准 URL、解耦 Schema 封面图与 `enableSocialCards` 开关，并避免搜索页 Schema `@id` 与首页碰撞；`Plugin::activate()` 恢复已保存配置路由；`SafeHttpClient` 拒绝尾点主机名；`UrlIndexService::warmIfEmpty()` 首次预热上限降至 200；`SeoBeerClient` 修正 `respectsRobotsTxt` 布尔解析；`DiagnosticLogger` 扩展 Base64 Bearer Token 脱敏字符集。
+
 ## v1.2.0 (2027-01-02)
 
 ### 爬虫治理与 RFC 9309 合规

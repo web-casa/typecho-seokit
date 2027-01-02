@@ -40,7 +40,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package SEOKit
  * @author web.casa
- * @version 1.2.0
+ * @version 1.2.1
  * @since 1.2.1
  * @link https://web.casa/typecho
  */
@@ -58,7 +58,7 @@ class Plugin implements PluginInterface
     public static function activate(): string
     {
         DatabaseMigrator::migrate(Db::get());
-        $config = ConfigManager::defaults();
+        $config = ConfigManager::load();
         $skipped = RouteRegistrar::syncRoutes($config, true);
 
         Helper::addAction(self::ACTION_NAME, AdminAction::class);
@@ -195,9 +195,9 @@ class Plugin implements PluginInterface
      */
     public static function configHandle(array $settings, bool $isInit): void
     {
-        // On initial activation ($isInit === true), let Typecho persist defaults from $form->getValues().
+        // On initial activation ($isInit === true), persist normalized defaults safely without #param:0# corruption.
         if ($isInit) {
-            Helper::configPlugin(ConfigManager::PLUGIN_NAME, ConfigManager::normalize($settings));
+            ConfigManager::saveToDb(ConfigManager::normalize($settings));
 
             return;
         }

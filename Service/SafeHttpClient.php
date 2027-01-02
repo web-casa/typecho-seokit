@@ -53,7 +53,11 @@ final class SafeHttpClient
             return ['ok' => false, 'error' => '禁止在 URL 中携带用户信息。', 'host' => '', 'port' => 0, 'ips' => []];
         }
 
-        $host = strtolower(rtrim(trim((string) $parts['host'], '[]'), '.'));
+        $rawHost = trim((string) $parts['host'], '[]');
+        if ($rawHost !== '' && substr($rawHost, -1) === '.') {
+            return ['ok' => false, 'error' => '禁止使用带尾点的非规范主机名。', 'host' => '', 'port' => 0, 'ips' => []];
+        }
+        $host = strtolower($rawHost);
         if ($host === '' || $host === 'localhost' || substr($host, -10) === '.localhost') {
             return ['ok' => false, 'error' => '禁止访问本地或保留域名。', 'host' => '', 'port' => 0, 'ips' => []];
         }

@@ -7,7 +7,6 @@ namespace TypechoPlugin\SEOKit\Service;
 use Typecho\Widget\Helper\Form;
 use Typecho\Widget\Helper\Form\Element\Checkbox;
 use Typecho\Widget\Helper\Form\Element\Hidden;
-use Typecho\Widget\Helper\Form\Element\Password;
 use Typecho\Widget\Helper\Form\Element\Radio;
 use Typecho\Widget\Helper\Form\Element\Select;
 use Typecho\Widget\Helper\Form\Element\Text;
@@ -665,7 +664,7 @@ final class SettingsFormRenderer
         );
         self::addAdvInput(
             $form,
-            new Password(
+            new WriteOnlyPassword(
                 'aiApiKey',
                 null,
                 '',
@@ -777,7 +776,7 @@ final class SettingsFormRenderer
         $hasBaiduToken = (string) ($config['baiduPushToken'] ?? '') !== '';
         self::addAdvInput(
             $form,
-            new Password(
+            new WriteOnlyPassword(
                 'baiduPushToken',
                 null,
                 '',
@@ -795,10 +794,16 @@ final class SettingsFormRenderer
             $form,
             new Select(
                 'dropDataOnDeactivate',
-                ['0' => '保留全部数据表与 SEO 设置（推荐）', '1' => '停用时删除全部 SEOKit 数据表'],
+                [
+                    '0' => '保留 seokit_* 数据表（推荐；插件选项行由 Typecho 核心在禁用时清除）',
+                    '1' => '停用时删除全部 seokit_* 数据表'
+                ],
                 (string) $config['dropDataOnDeactivate'],
-                '停用插件时的数据策略',
-                ''
+                '停用插件时的数据表保留策略',
+                self::fieldIntro(
+                    '仅控制是否保留 seokit_* 数据表（元数据、内链、重定向与 404 日志）。',
+                    '注意：Typecho 核心在禁用插件时会按原生机制清除 plugin:SEOKit 插件选项行，重新启用前建议先导出配置备份。'
+                )
             )
         );
 

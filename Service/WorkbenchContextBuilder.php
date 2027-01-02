@@ -281,6 +281,7 @@ final class WorkbenchContextBuilder
      * @return array{
      *   filter: string,
      *   total: int,
+     *   deferred: bool,
      *   issueRows: array<int, array{source_cid: int, source_title: string, source_type: string, target_path: string, anchor: string, status: string, detail: string}>,
      *   linkRows: array<int, array<string, mixed>>
      * }
@@ -302,11 +303,15 @@ final class WorkbenchContextBuilder
         }
 
         if ($filter === 'issues') {
-            $liRes = HealthAuditService::queryLinkIssues($db, $options, $query, $page, $pageSize, $now);
+            $isDeferred = HealthAuditService::isAuditSnapshotDeferred($db, $options, $now);
+            $liRes = $isDeferred
+                ? ['total' => 0, 'rows' => []]
+                : HealthAuditService::queryLinkIssues($db, $options, $query, $page, $pageSize, $now);
 
             return [
                 'filter' => $filter,
                 'total' => $liRes['total'],
+                'deferred' => $isDeferred,
                 'issueRows' => $liRes['rows'],
                 'linkRows' => []
             ];
@@ -353,11 +358,11 @@ final class WorkbenchContextBuilder
             // Match HealthAuditService orphan_posts口径: only indexable public content.
             $ov = HealthAuditService::computeOverview($db, $options, $now, false, true);
             if ($ov['deferred']) {
-                return ['filter' => $filter, 'total' => 0, 'issueRows' => [], 'linkRows' => []];
+                return ['filter' => $filter, 'total' => 0, 'deferred' => true, 'issueRows' => [], 'linkRows' => []];
             }
             $orphanCids = $ov['issueCids']['orphan_posts'] ?? [];
             if ($orphanCids === []) {
-                return ['filter' => $filter, 'total' => 0, 'issueRows' => [], 'linkRows' => []];
+                return ['filter' => $filter, 'total' => 0, 'deferred' => false, 'issueRows' => [], 'linkRows' => []];
             }
             $allMatched = [];
             foreach (array_chunk($orphanCids, 500) as $chunk) {
@@ -403,6 +408,7 @@ final class WorkbenchContextBuilder
             return [
                 'filter' => $filter,
                 'total' => $total,
+                'deferred' => false,
                 'issueRows' => [],
                 'linkRows' => $linkRows
             ];
@@ -419,6 +425,7 @@ final class WorkbenchContextBuilder
         return [
             'filter' => $filter,
             'total' => $total,
+            'deferred' => false,
             'issueRows' => [],
             'linkRows' => $linkRows
         ];

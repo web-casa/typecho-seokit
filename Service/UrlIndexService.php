@@ -298,27 +298,40 @@ final class UrlIndexService
     private static function warmIfEmpty(Db $db, Options $options, int $now): void
     {
         try {
-            $idxRow = $db->fetchRow(
+            $pubObj = $db->fetchObject(
                 $db
-                    ->select('id')
-                    ->from('table.' . DatabaseMigrator::TABLE_URL_INDEX)
-                    ->limit(1)
-            );
-            if (is_array($idxRow) && $idxRow !== []) {
-                return;
-            }
-            $contentRow = $db->fetchRow(
-                $db
-                    ->select('cid')
+                    ->select(['COUNT(*)' => 'cnt'])
                     ->from('table.contents')
                     ->where('type IN ?', ['post', 'page'])
                     ->where('status = ?', 'publish')
-                    ->limit(1)
             );
-            if (!is_array($contentRow) || $contentRow === []) {
+            $pubCount = is_object($pubObj) ? (int) $pubObj->cnt : 0;
+            if ($pubCount <= 0) {
                 return;
             }
-            self::rebuildChunk($db, $options, 0, 1000, $now);
+            $idxObj = $db->fetchObject($db->select(['COUNT(*)' => 'cnt'])->from('table.'
+            . DatabaseMigrator::TABLE_URL_INDEX));
+            $idxCount = is_object($idxObj) ? (int) $idxObj->cnt : 0;
+            if ($idxCount >= $pubCount) {
+                return;
+            }
+
+            $cursor = 0;
+            if ($idxCount > 0) {
+                $maxObj = $db->fetchObject($db->select(['MAX(object_id)' => 'max_id'])->from('table.'
+                . DatabaseMigrator::TABLE_URL_INDEX)->where('object_type IN ?', ['post', 'page']));
+                $cursor = is_object($maxObj) ? max(0, (int) $maxObj->max_id) : 0;
+            }
+
+            // Advance in bounded 200-row chunks (up to 5 chunks = 1000 rows per call) so sites <=1000
+            // finish completely in one pass and larger sites resume incrementally without permanent gaps.
+            for ($step = 0; $step < 5; $step++) {
+                $res = self::rebuildChunk($db, $options, $cursor, 200, $now);
+                $cursor = $res['lastCid'];
+                if ($res['done'] || $res['processed'] === 0) {
+                    break;
+                }
+            }
         } catch (Throwable $e) {
             DiagnosticLogger::record('url_index_warm', $e->getMessage());
         }

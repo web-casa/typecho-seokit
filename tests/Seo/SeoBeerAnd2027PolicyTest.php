@@ -6,6 +6,7 @@ namespace TypechoPlugin\SEOKit\Tests\Seo;
 
 use TypechoPlugin\SEOKit\Service\ConfigManager;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
+use TypechoPlugin\SEOKit\Service\DiagnosticLogger;
 use TypechoPlugin\SEOKit\Service\EligibilityPolicy;
 use TypechoPlugin\SEOKit\Service\FallbackSitemapGenerator;
 use TypechoPlugin\SEOKit\Service\HeadManager;
@@ -14,6 +15,7 @@ use TypechoPlugin\SEOKit\Service\HtmlToMarkdownConverter;
 use TypechoPlugin\SEOKit\Service\LlmsTxtGenerator;
 use TypechoPlugin\SEOKit\Service\MetaRepository;
 use TypechoPlugin\SEOKit\Service\PublicCache;
+use TypechoPlugin\SEOKit\Service\SafeHttpClient;
 use TypechoPlugin\SEOKit\Service\SchemaGraphBuilder;
 use TypechoPlugin\SEOKit\Service\SeoBeerClient;
 use TypechoPlugin\SEOKit\Service\SocialCardBuilder;
@@ -381,16 +383,27 @@ final class SeoBeerAnd2027PolicyTest extends TypechoSqliteTestCase
             . '<pre><code class="language-html">&lt;!-- keep --&gt;'
             . "\n"
             . '&lt;script&gt;x&lt;/script&gt;</code></pre>'
-            . '<p><img data-src="/lazy-fake.png" src="/real.png" alt="图" /> <a href="guide.html">指南</a></p>'
-            . '<table><tr><th>项</th></tr><tr><td><a href="https://example.com/ref">参考</a></td></tr></table>'
+            . '<p><img data-src="/lazy-fake.png" src="/real.png" alt="图" /> '
+            . '<a href="guide.html?v=2#sec">指南</a> '
+            . '<a href="mailto:hi@example.com">邮件</a> '
+            . '<a href="tel:+8613800138000">电话</a> '
+            . '<a href="ftp://files.example.com/a.zip">FTP</a> '
+            . '<a href="#part-2">跳转</a></p>'
+            . '<table><tr><th>项</th><th>代码</th></tr><tr><td><a href="https://example.com/ref">参考</a></td><td><code>&lt;div&gt;</code></td></tr></table>'
             . '<ol><li>第一项<ul><li>子项</li></ul></li><li>第二项</li></ol>';
         $edgeMd = HtmlToMarkdownConverter::convert($edgeHtml, 'https://example.com/docs/intro.html');
         self::assertStringContainsString('## 使用 <div> 标签', $edgeMd);
         self::assertStringContainsString('<!-- keep -->', $edgeMd);
         self::assertStringContainsString('![图](/real.png)', $edgeMd);
         self::assertStringNotContainsString('/lazy-fake.png', $edgeMd);
-        self::assertStringContainsString('[指南](https://example.com/docs/guide.html)', $edgeMd);
+        self::assertStringContainsString('[指南](https://example.com/docs/guide.html?v=2#sec)', $edgeMd);
+        self::assertStringContainsString('[邮件](mailto:hi@example.com)', $edgeMd);
+        self::assertStringContainsString('[电话](tel:+8613800138000)', $edgeMd);
+        self::assertStringNotContainsString('docs/mailto:', $edgeMd);
+        self::assertStringNotContainsString('ftp://', $edgeMd);
+        self::assertStringContainsString('[跳转](https://example.com/docs/intro.html#part-2)', $edgeMd);
         self::assertStringContainsString('[参考](https://example.com/ref)', $edgeMd);
+        self::assertStringContainsString('| `<div>` |', $edgeMd);
         self::assertStringContainsString("1. 第一项\n  - 子项\n2. 第二项", $edgeMd);
 
         $archive = $this->createArchiveStub(
@@ -484,7 +497,7 @@ final class SeoBeerAnd2027PolicyTest extends TypechoSqliteTestCase
                         'token' => 'FutureBot-2027',
                         'vendor' => 'Future',
                         'purpose' => 'search_index',
-                        'respectsRobotsTxt' => true
+                        'respectsRobotsTxt' => 'false'
                     ]
                 ]
             ],
@@ -507,7 +520,49 @@ final class SeoBeerAnd2027PolicyTest extends TypechoSqliteTestCase
         self::assertFalse($parsed['crawlerAudit']['localSynced']);
         self::assertCount(1, $parsed['crawlerAudit']['newRemoteTokens']);
         self::assertSame('FutureBot-2027', $parsed['crawlerAudit']['newRemoteTokens'][0]['token']);
+        self::assertFalse($parsed['crawlerAudit']['newRemoteTokens'][0]['respectsRobotsTxt']);
         self::assertCount(1, $parsed['newRules']);
+
+        // V1.2.1 hardening checks: trailing-dot FQDN rejected, Base64 Bearer redacted,
+        // search page Schema @id distinct from homepage, template %%date%%/%%currentyear%% populated.
+        $dotRes = SafeHttpClient::validateTargetUrl('https://api.openai.com./v1/chat', true);
+        self::assertFalse($dotRes['ok']);
+        $redacted = DiagnosticLogger::redact('Authorization: Bearer abc+def/ghi==1234');
+        self::assertSame('Authorization: Bearer [REDACTED]', $redacted);
+
+        $searchArchive = $this->createArchiveStub('search', 0, 'php', 1, 'https://example.com/search/php/');
+        $searchPayload = HeadManager::buildHeadPayload($searchArchive, $this->reloadOptions(), $this->db);
+        self::assertStringContainsString('https://example.com/search/php/#webpage', $searchPayload['block']);
+        self::assertStringNotContainsString('"@id":"https://example.com/#webpage"', $searchPayload['block']);
+
+        $this->insertUser();
+        $dateCid = $this->insertContent([
+            'title' => '日期模板测试',
+            'slug' => 'date-tpl',
+            'status' => 'publish',
+            'created' => 1767225600,
+            'modified' => 1767312000,
+            'text' => '<!--markdown-->![封面](https://example.com/cover.png)'
+        ]);
+        MetaRepository::upsert($this->db, 'post', $dateCid, [
+            'seo_title' => '%%title%% %%date%% %%currentyear%%'
+        ]);
+        $cfgNoSocial = ConfigManager::defaults();
+        $cfgNoSocial['enableSocialCards'] = 0;
+        $cfgNoSocial['enableSchema'] = 1;
+        ConfigManager::persistAndSyncRoutes($cfgNoSocial, true, false);
+        $dateArchive = $this->createArchiveStub(
+            'post',
+            $dateCid,
+            'date-tpl',
+            1,
+            'https://example.com/archives/' . $dateCid . '/'
+        );
+        $dateArchive->created = 1767225600;
+        $dateArchive->modified = 1767312000;
+        $datePayload = HeadManager::buildHeadPayload($dateArchive, $this->reloadOptions(), $this->db);
+        self::assertStringContainsString('2026-01-01', $datePayload['title']);
+        self::assertStringContainsString('https://example.com/cover.png', $datePayload['block']);
     }
 
     private function createArchiveStub(string $type, int $cid, string $slug, int $page, string $url): Archive

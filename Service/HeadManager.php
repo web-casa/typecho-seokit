@@ -398,6 +398,8 @@ final class HeadManager
         $rawContent = '';
         $attachmentImages = [];
         $isPasswordProtected = false;
+        $created = 0;
+        $modified = 0;
         $publishedIso = '';
         $modifiedIso = '';
         $authorName = '';
@@ -495,6 +497,9 @@ final class HeadManager
             'tag' => $archiveType === 'tag' ? $primaryTitle : '',
             'excerpt' => $autoExcerpt,
             'author' => $authorName,
+            'date' => $publishedIso !== '' ? substr($publishedIso, 0, 10) : '',
+            'modified' => $modifiedIso !== '' ? substr($modifiedIso, 0, 10) : '',
+            'current_year' => substr(TextHelper::formatW3cDatetime(time(), $siteOffset), 0, 4),
             'page' => $currentPage
         ];
 
@@ -580,9 +585,16 @@ final class HeadManager
                         }
                     }
                 }
-                $selfCanonUrl = is_array($selfCheckRow)
-                    ? $urlResolver->contentUrl($selfCheckRow, $catMidsForCanon) ?? ''
-                    : '';
+                $selfCanonUrl = '';
+                if ($archiveType === 'page') {
+                    $rawPagePerm = $archive->permalink;
+                    if (is_string($rawPagePerm) && $rawPagePerm !== '') {
+                        $selfCanonUrl = $urlResolver->rebaseToTrustedOrigin($rawPagePerm) ?? '';
+                    }
+                }
+                if ($selfCanonUrl === '' && is_array($selfCheckRow)) {
+                    $selfCanonUrl = $urlResolver->contentUrl($selfCheckRow, $catMidsForCanon) ?? '';
+                }
                 if (
                     $candidateCanonical !== ''
                     && $selfCanonUrl !== ''
@@ -687,9 +699,13 @@ final class HeadManager
             }
         }
 
-        // Open Graph & Twitter/X Cards
+        // Resolve cover image independently when either Social Cards or Schema is enabled.
         $coverImage = '';
-        if ((int) $config['enableSocialCards'] === 1 && !$isPasswordProtected && $archiveType !== '404') {
+        if (
+            ((int) $config['enableSocialCards'] === 1 || (int) $config['enableSchema'] === 1)
+            && !$isPasswordProtected
+            && $archiveType !== '404'
+        ) {
             $coverImage = SocialCardBuilder::resolveCoverImage(
                 $meta,
                 $fields,
@@ -698,6 +714,10 @@ final class HeadManager
                 $config,
                 $urlResolver
             );
+        }
+
+        // Open Graph & Twitter/X Cards
+        if ((int) $config['enableSocialCards'] === 1 && !$isPasswordProtected && $archiveType !== '404') {
             $socialTags = SocialCardBuilder::buildTags([
                 'og_type' => $archiveType === 'post' || $archiveType === 'page' ? 'article' : 'website',
                 'og_title' => TextHelper::trim((string) $meta['og_title']) !== ''
@@ -734,9 +754,24 @@ final class HeadManager
             $searchBase = $urlResolver->indexBaseUrl();
             $searchTarget = $searchBase !== null ? $searchBase . '/search/{search_term_string}/' : '';
 
+            $schemaPageUrl = $pageUrl;
+            if ($schemaPageUrl === '') {
+                if ($archiveType === 'search') {
+                    $rawSearchUrl = $archive->getArchiveUrl();
+                    $rebasedSearchUrl = is_string($rawSearchUrl) && $rawSearchUrl !== ''
+                        ? $urlResolver->rebaseToTrustedOrigin($rawSearchUrl) ?? ''
+                        : '';
+                    $schemaPageUrl = $rebasedSearchUrl !== ''
+                        ? $rebasedSearchUrl
+                        : ($searchBase ?? $siteUrl) . '/search/';
+                } else {
+                    $schemaPageUrl = $siteUrl . '/';
+                }
+            }
+
             $graph = SchemaGraphBuilder::buildGraph([
                 'site_url' => $siteUrl,
-                'page_url' => $pageUrl !== '' ? $pageUrl : $siteUrl . '/',
+                'page_url' => $schemaPageUrl,
                 'site_name' => $siteName,
                 'site_desc' => $siteDesc,
                 'entity_type' => (string) $config['siteEntityType'],

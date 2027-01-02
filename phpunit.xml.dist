@@ -23,6 +23,7 @@
         </testsuite>
         <testsuite name="security">
             <directory>tests/Security</directory>
+            <file>tests/V121SecretAndParamSafetyTest.php</file>
         </testsuite>
         <testsuite name="seo">
             <directory>tests/Seo</directory>

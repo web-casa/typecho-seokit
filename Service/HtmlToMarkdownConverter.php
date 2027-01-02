@@ -132,11 +132,11 @@ final class HtmlToMarkdownConverter
 
         $src = self::convertEmphasis($src);
 
-        // 4. Convert tables (now preserving inline Markdown tokens already protected inside cells).
+        // 4. Convert tables (now preserving inline Markdown tokens and protecting the rendered GFM table from global strip_tags).
         $src = (string) preg_replace_callback(
             '/<table\b[^>]*>(.*?)<\/table>/is',
-            static function (array $m) use ($placeholders): string {
-                return self::convertTable($m[1], $placeholders);
+            static function (array $m) use ($placeholders, $saveToken): string {
+                return self::convertTable($m[1], $placeholders, $saveToken);
             },
             $src
         );
@@ -348,8 +348,9 @@ final class HtmlToMarkdownConverter
 
     /**
      * @param array<string, string> $placeholders
+     * @param callable(string): string $saveToken
      */
-    private static function convertTable(string $tableHtml, array $placeholders): string
+    private static function convertTable(string $tableHtml, array $placeholders, callable $saveToken): string
     {
         if (preg_match_all('/<tr\b[^>]*>(.*?)<\/tr>/is', $tableHtml, $trMatches) <= 0) {
             return '';
@@ -362,7 +363,8 @@ final class HtmlToMarkdownConverter
             }
             $cells = [];
             foreach ($cellMatches[2] as $cellHtml) {
-                $cell = TextHelper::collapseWhitespace(strip_tags($cellHtml));
+                $cell = html_entity_decode(strip_tags($cellHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $cell = TextHelper::collapseWhitespace($cell);
                 if ($placeholders !== []) {
                     $cell = strtr($cell, $placeholders);
                     $cell = strtr($cell, $placeholders);
@@ -390,7 +392,7 @@ final class HtmlToMarkdownConverter
             }
         }
 
-        return "\n\n" . implode("\n", $out) . "\n\n";
+        return "\n\n" . $saveToken(implode("\n", $out)) . "\n\n";
     }
 
     private static function sanitizeResolvedUrl(string $rawUrl, string $baseUrl): string
@@ -399,30 +401,105 @@ final class HtmlToMarkdownConverter
         if ($clean === '') {
             return '';
         }
-        if (preg_match('/^(?:javascript|data|vbscript|file):/i', $clean) === 1) {
+
+        // Pure in-page fragment (#section)
+        if ($clean[0] === '#') {
+            if (preg_match('/^#[A-Za-z0-9._\-:%]+$/', $clean) !== 1) {
+                return '';
+            }
+            if ($baseUrl !== '') {
+                $baseNoFrag = (string) preg_replace('/#.*$/', '', $baseUrl);
+                $safeBase = TextHelper::sanitizeUrl($baseNoFrag, false);
+                if ($safeBase !== '') {
+                    return $safeBase . $clean;
+                }
+            }
+
+            return $clean;
+        }
+
+        // Explicit URI scheme MUST be classified before relative URL resolution so mailto:/tel:/ftp:/javascript:
+        // are never concatenated onto $baseUrl.
+        if (preg_match('/^([a-zA-Z][a-zA-Z0-9+.\-]*):/', $clean, $sm) === 1) {
+            $scheme = strtolower($sm[1]);
+            if ($scheme === 'http' || $scheme === 'https') {
+                return TextHelper::sanitizeUrl($clean, false);
+            }
+            if ($scheme === 'mailto' || $scheme === 'tel') {
+                if (preg_match('/^[\x21-\x7E]+$/', $clean) === 1 && strpbrk($clean, '<>"\'()\\') === false) {
+                    return $clean;
+                }
+
+                return '';
+            }
+
             return '';
         }
-        $direct = TextHelper::sanitizeUrl($clean, true);
-        if ($direct !== '') {
-            return $direct;
-        }
-        // Resolve relative references against the post's canonical URL when provided.
-        if ($baseUrl !== '' && strpos($clean, '//') !== 0 && $clean[0] !== '#') {
-            $parts = parse_url($baseUrl);
-            if (is_array($parts) && isset($parts['scheme'], $parts['host'])) {
-                $origin = $parts['scheme'] . '://' . $parts['host'];
-                if (isset($parts['port'])) {
-                    $origin .= ':' . (string) $parts['port'];
+
+        // Protocol-relative URL (//cdn.example.com/path)
+        if (strpos($clean, '//') === 0) {
+            if ($baseUrl !== '') {
+                $baseScheme = parse_url($baseUrl, PHP_URL_SCHEME);
+                if (is_string($baseScheme) && ($baseScheme === 'http' || $baseScheme === 'https')) {
+                    return TextHelper::sanitizeUrl($baseScheme . ':' . $clean, false);
                 }
-                $basePath = isset($parts['path']) ? (string) $parts['path'] : '/';
-                $dir = substr($basePath, -1) === '/' ? $basePath : rtrim(dirname($basePath), '/') . '/';
-                $resolved = $origin . TextHelper::normalizePath($dir . $clean);
-
-                return TextHelper::sanitizeUrl($resolved, false);
             }
+
+            return '';
         }
 
-        return '';
+        // Reject whitespace, control chars, and Markdown/HTML injection characters in relative references.
+        if (preg_match('/[\x00-\x20\x7F<>"\'()\\\\]/', $clean) === 1) {
+            return '';
+        }
+
+        // Root-relative (/path) without baseUrl or when $baseUrl is empty.
+        if ($baseUrl === '') {
+            return TextHelper::sanitizeUrl($clean, true);
+        }
+
+        // Root-relative (/path) with no base-resolution needed beyond preserving existing behavior when clean.
+        $parts = parse_url($baseUrl);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+            return TextHelper::sanitizeUrl($clean, true);
+        }
+        $origin = $parts['scheme'] . '://' . $parts['host'];
+        if (isset($parts['port'])) {
+            $origin .= ':' . (string) $parts['port'];
+        }
+        $basePath = isset($parts['path']) ? (string) $parts['path'] : '/';
+
+        $qPos = strpos($clean, '?');
+        $hPos = strpos($clean, '#');
+        $cutPos = false;
+        if ($qPos !== false && $hPos !== false) {
+            $cutPos = min($qPos, $hPos);
+        } elseif ($qPos !== false) {
+            $cutPos = $qPos;
+        } elseif ($hPos !== false) {
+            $cutPos = $hPos;
+        }
+        $relPath = $cutPos === false ? $clean : substr($clean, 0, $cutPos);
+        $relSuffix = $cutPos === false ? '' : substr($clean, $cutPos);
+
+        if ($relPath !== '' && $relPath[0] === '/') {
+            return TextHelper::sanitizeUrl($clean, true);
+        }
+        if ($relPath === '') {
+            $resolvedPath = TextHelper::normalizePath($basePath);
+        } else {
+            $dir = substr($basePath, -1) === '/'
+                ? $basePath
+                : rtrim(str_replace('\\', '/', dirname($basePath)), '/') . '/';
+            $resolvedPath = TextHelper::normalizePath($dir . $relPath);
+        }
+
+        $safeBaseResolved = TextHelper::sanitizeUrl($origin . $resolvedPath, false);
+        if ($safeBaseResolved === '') {
+            return '';
+        }
+
+        return $safeBaseResolved . $relSuffix;
     }
 
     private static function extractAttr(string $attrs, string $name): string
