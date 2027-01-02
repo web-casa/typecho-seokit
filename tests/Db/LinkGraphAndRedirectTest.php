@@ -94,10 +94,31 @@ final class LinkGraphAndRedirectTest extends TypechoSqliteTestCase
         self::assertFalse(RedirectManager::saveRule($this->db, '/action/seokit-admin', 'exact', '/x', 301)['ok']);
 
         // Prefix rule respects path-segment boundary: /old matches /old and /old/sub, never /older.
-        self::assertTrue(RedirectManager::saveRule($this->db, '/old', 'prefix', '/new', 301)['ok']);
+        $prefixRule = RedirectManager::saveRule($this->db, '/old', 'prefix', '/new', 301);
+        self::assertTrue($prefixRule['ok']);
         self::assertNotNull(RedirectManager::matchRule($this->db, '/old'));
-        self::assertNotNull(RedirectManager::matchRule($this->db, '/old/post'));
+        $prefixMatch = RedirectManager::matchRule($this->db, '/old/post');
+        self::assertNotNull($prefixMatch);
+        self::assertSame('/new/post', RedirectManager::resolveMatchedTarget($prefixMatch, '/old/post'));
+        self::assertSame('/new', RedirectManager::resolveMatchedTarget($prefixMatch, '/old'));
         self::assertNull(RedirectManager::matchRule($this->db, '/older'));
+
+        // Cross-rule redirect loop & self-nested prefix growth must be rejected.
+        self::assertFalse(RedirectManager::saveRule($this->db, '/new/post', 'exact', '/old/post', 301)['ok']);
+        self::assertFalse(RedirectManager::saveRule($this->db, '/old', 'prefix', '/old/sub', 301)['ok']);
+        self::assertFalse(RedirectManager::saveRule($this->db, '/new', 'prefix', '/old/sub', 301)['ok']);
+
+        // File-targeted prefix rule keeps fixed destination (no suffix appended).
+        self::assertTrue(RedirectManager::saveRule($this->db, '/legacy', 'prefix', '/archive.html', 301)['ok']);
+        $fileMatch = RedirectManager::matchRule($this->db, '/legacy/item-1');
+        self::assertNotNull($fileMatch);
+        self::assertSame('/archive.html', RedirectManager::resolveMatchedTarget($fileMatch, '/legacy/item-1'));
+
+        // Redirecting to '/' emits Google Soft 404 warning notice.
+        $homeRule = RedirectManager::saveRule($this->db, '/gone-to-home', 'exact', '/', 301);
+        self::assertTrue($homeRule['ok']);
+        self::assertArrayHasKey('warning', $homeRule);
+        self::assertStringContainsString('Soft 404', $homeRule['warning']);
 
         // Slug rename auto-301 via ContentLifecycle, then revert A -> B -> A (regression [P1-1]).
         $pageCid = $this->insertContent([

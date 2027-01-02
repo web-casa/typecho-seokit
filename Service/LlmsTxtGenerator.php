@@ -181,6 +181,76 @@ final class LlmsTxtGenerator
     }
 
     /**
+     * Render and cache Markdown for an eligible public post/page.
+     * Ineligible posts (draft/private/password/future/noindex) always return null without caching.
+     *
+     * @param array<string, mixed> $config
+     */
+    public static function getCachedSingleMarkdown(
+        Db $db,
+        Options $options,
+        array $config,
+        int $cid,
+        ?int $now = null
+    ): ?string {
+        if ($cid <= 0) {
+            return null;
+        }
+        $now = $now ?? time();
+        $metaRow = $db->fetchRow(
+            $db
+                ->select('cid', 'slug', 'created', 'modified', 'type', 'status', 'password')
+                ->from('table.contents')
+                ->where('cid = ?', $cid)
+                ->where('type IN ?', ['post', 'page'])
+                ->where('status = ?', 'publish')
+                ->where('created <= ?', $now)
+                ->limit(1)
+        );
+        if (!is_array($metaRow) || $metaRow === []) {
+            return null;
+        }
+        if ((string) ($metaRow['password'] ?? '') !== '') {
+            return null;
+        }
+
+        $resolver = new TrustedUrlResolver($db, $options);
+        $relRows = $db->fetchAll(
+            $db
+                ->select('r.mid')
+                ->from('table.relationships AS r')
+                ->join('table.metas AS m', 'm.mid = r.mid')
+                ->where('r.cid = ? AND m.type = ?', $cid, 'category')
+        );
+        $mids = [];
+        foreach ($relRows as $rel) {
+            if (is_array($rel) && isset($rel['mid'])) {
+                $mids[] = (int) $rel['mid'];
+            }
+        }
+        $selfUrl = $resolver->contentUrl($metaRow, $mids) ?? '';
+        $objectType = (string) $metaRow['type'] === 'page' ? 'page' : 'post';
+        $meta = MetaRepository::find($db, $objectType, $cid) ?? MetaRepository::emptyMeta($objectType, $cid);
+        $fields = MetaRepository::loadContentFields($db, $cid);
+        if (!EligibilityPolicy::isMarkdownEligible($metaRow, $meta, $fields, $selfUrl, $now, $resolver)) {
+            return null;
+        }
+
+        $modified = max((int) ($metaRow['created'] ?? 0), (int) ($metaRow['modified'] ?? 0));
+        $fp = PublicCache::buildFingerprint(
+            $db,
+            $config,
+            'md_' . $cid . ':' . $modified . ':' . md5((string) json_encode($fields)),
+            $now
+        );
+        $md = PublicCache::remember('md', $fp, 3600, static function () use ($db, $options, $cid, $now): string {
+            return self::renderSingleMarkdown($db, $options, $cid, $now) ?? '';
+        });
+
+        return $md !== '' ? $md : null;
+    }
+
+    /**
      * Render clean Markdown for a single strictly public, published, non-noindex, non-password post or page.
      * Returns null when ineligible (caller MUST emit HTTP 404 without leaking existence).
      */
@@ -253,8 +323,8 @@ final class LlmsTxtGenerator
         $rawBody = TextHelper::cleanUtf8((string) ($row['text'] ?? ''));
         if (strpos($rawBody, '<!--markdown-->') === 0) {
             $rawBody = substr($rawBody, 15);
-        } elseif (preg_match('/<(?:p|div|h[1-6]|ul|ol|table|br)\b/i', $rawBody) === 1) {
-            $rawBody = TextHelper::markdownToPlainText($rawBody);
+        } elseif (preg_match('/<(?:p|div|h[1-6]|ul|ol|table|pre|blockquote|br|a|img)\b/i', $rawBody) === 1) {
+            $rawBody = HtmlToMarkdownConverter::convert($rawBody);
         }
 
         $safeTitle = TextHelper::collapseWhitespace((string) $row['title']);

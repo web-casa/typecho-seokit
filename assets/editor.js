@@ -306,13 +306,22 @@
       var kwUnits = Math.max(1, countUnits(focusKw));
       var density = units > 0 ? ((hits * kwUnits) / units) * 100 : 0;
       if (hits === 0) seoChecks.push({ id: 'kw_density', status: 'bad', label: '正文未出现焦点词', detail: '出现 0 次。' });
-      else if (density < 0.4) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词密度偏低', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
-      else if (density > 3.5) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词密度偏高', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%），注意自然表达。' });
-      else seoChecks.push({ id: 'kw_density', status: 'good', label: '关键词密度合理', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
+      else if (density > 3.5) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词密度偏高（警惕堆砌）', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%），建议适当使用同义表达。' });
+      else if (density < 0.4 && !(units >= 600 && hits >= 2)) seoChecks.push({ id: 'kw_density', status: 'warn', label: '关键词出现偏少', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%），建议自然融入主题词。' });
+      else seoChecks.push({ id: 'kw_density', status: 'good', label: '关键词分布自然', detail: '出现 ' + hits + ' 次（' + density.toFixed(2) + '%）。' });
 
       if (slug) {
+        var hasUnderscoreOrLong = slug.indexOf('_') !== -1 || Array.from(slug).length > 80;
         var slugHit = slug.toLowerCase().indexOf(focusKw) !== -1;
-        seoChecks.push({ id: 'kw_slug', status: slugHit ? 'good' : 'warn', label: slugHit ? 'URL 别名包含焦点词' : 'URL 别名不含焦点词（中文关键词可使用英文语义别名）', detail: '当前别名：' + slug });
+        var kwHasCjk = /[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]/.test(focusKw);
+        var isCleanAsciiSlug = Array.from(slug).length >= 3 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(slug);
+        if (hasUnderscoreOrLong) {
+          seoChecks.push({ id: 'kw_slug', status: 'warn', label: 'URL 别名建议优化（优先使用连字符并控制长度）', detail: '当前别名：' + slug + '（Google 建议使用连字符“-”替代下划线“_”，且长度 ≤ 80）' });
+        } else if (slugHit || (kwHasCjk && isCleanAsciiSlug)) {
+          seoChecks.push({ id: 'kw_slug', status: 'good', label: slugHit ? 'URL 别名包含焦点词' : 'URL 别名规范（英文连字符语义别名）', detail: '当前别名：' + slug });
+        } else {
+          seoChecks.push({ id: 'kw_slug', status: 'warn', label: 'URL 别名不含焦点词（中文关键词可使用英文语义别名）', detail: '当前别名：' + slug });
+        }
       }
     }
 

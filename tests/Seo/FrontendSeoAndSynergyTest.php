@@ -66,7 +66,7 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
         $cfg = ConfigManager::defaults();
         self::assertSame('noindex, follow', EligibilityPolicy::resolveRobotsDirective('search', 1, $cfg, []));
         self::assertSame('noindex, follow', EligibilityPolicy::resolveRobotsDirective('tag', 1, $cfg, []));
-        self::assertSame('index, follow, max-image-preview:large', EligibilityPolicy::resolveRobotsDirective(
+        self::assertSame('index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1', EligibilityPolicy::resolveRobotsDirective(
             'post',
             1,
             $cfg,

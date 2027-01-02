@@ -248,13 +248,6 @@ final class ContentAnalyzer
             $density = $wordCount > 0 ? (($kwHits * $kwUnits) / $wordCount) * 100.0 : 0.0;
             if ($kwHits === 0) {
                 $seoChecks[] = self::check('kw_density', 'bad', '正文未出现焦点词', '正文出现 0 次。');
-            } elseif ($density < 0.4) {
-                $seoChecks[] = self::check(
-                    'kw_density',
-                    'warn',
-                    '关键词密度偏低',
-                    sprintf('出现 %d 次（约 %.2f%%），建议保持在 0.5%%-3.0%%。', $kwHits, $density)
-                );
             } elseif ($density > 3.5) {
                 $seoChecks[] = self::check(
                     'kw_density',
@@ -262,23 +255,52 @@ final class ContentAnalyzer
                     '关键词密度偏高（警惕堆砌）',
                     sprintf('出现 %d 次（约 %.2f%%），建议适当使用同义表达。', $kwHits, $density)
                 );
+            } elseif ($density < 0.4 && !($wordCount >= 600 && $kwHits >= 2)) {
+                $seoChecks[] = self::check(
+                    'kw_density',
+                    'warn',
+                    '关键词出现偏少',
+                    sprintf('出现 %d 次（约 %.2f%%），建议自然融入主题词。', $kwHits, $density)
+                );
             } else {
                 $seoChecks[] = self::check(
                     'kw_density',
                     'good',
-                    '关键词密度合理',
+                    '关键词分布自然',
                     sprintf('出现 %d 次（约 %.2f%%）。', $kwHits, $density)
                 );
             }
 
             if ($slug !== '') {
+                $hasUnderscoreOrLong = strpos($slug, '_') !== false || TextHelper::strlen($slug) > 80;
                 $slugHit = strpos(TextHelper::strtolower($slug), $focusKw) !== false;
-                $seoChecks[] = self::check(
-                    'kw_slug',
-                    $slugHit ? 'good' : 'warn',
-                    $slugHit ? 'URL 别名包含焦点词' : 'URL 别名不含焦点词（中文关键词可使用英文语义别名）',
-                    sprintf('当前别名：%s', $slug)
-                );
+                $kwHasCjk =
+                    preg_match('/[\x{4E00}-\x{9FFF}\x{3400}-\x{4DBF}\x{3040}-\x{30FF}\x{AC00}-\x{D7AF}]/u', $focusKw)
+                    === 1;
+                $isCleanAsciiSlug =
+                    TextHelper::strlen($slug) >= 3 && preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/i', $slug) === 1;
+                if ($hasUnderscoreOrLong) {
+                    $seoChecks[] = self::check(
+                        'kw_slug',
+                        'warn',
+                        'URL 别名建议优化（优先使用连字符并控制长度）',
+                        sprintf('当前别名：%s（Google 建议使用连字符“-”替代下划线“_”，且长度 ≤ 80）', $slug)
+                    );
+                } elseif ($slugHit || $kwHasCjk && $isCleanAsciiSlug) {
+                    $seoChecks[] = self::check(
+                        'kw_slug',
+                        'good',
+                        $slugHit ? 'URL 别名包含焦点词' : 'URL 别名规范（英文连字符语义别名）',
+                        sprintf('当前别名：%s', $slug)
+                    );
+                } else {
+                    $seoChecks[] = self::check(
+                        'kw_slug',
+                        'warn',
+                        'URL 别名不含焦点词（中文关键词可使用英文语义别名）',
+                        sprintf('当前别名：%s', $slug)
+                    );
+                }
             }
         }
 

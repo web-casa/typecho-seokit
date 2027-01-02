@@ -10,7 +10,6 @@ use TypechoPlugin\SEOKit\Service\AdminMaintenanceService;
 use TypechoPlugin\SEOKit\Service\BackupRestoreService;
 use TypechoPlugin\SEOKit\Service\ConfigManager;
 use TypechoPlugin\SEOKit\Service\ContentAnalyzer;
-use TypechoPlugin\SEOKit\Service\ContentLifecycle;
 use TypechoPlugin\SEOKit\Service\DatabaseMigrator;
 use TypechoPlugin\SEOKit\Service\EcosystemBridge;
 use TypechoPlugin\SEOKit\Service\InternalLinkRecommender;
@@ -18,6 +17,7 @@ use TypechoPlugin\SEOKit\Service\MetaRepository;
 use TypechoPlugin\SEOKit\Service\PublicCache;
 use TypechoPlugin\SEOKit\Service\RedirectManager;
 use TypechoPlugin\SEOKit\Service\SafeHttpClient;
+use TypechoPlugin\SEOKit\Service\SeoBeerClient;
 use TypechoPlugin\SEOKit\Service\TextHelper;
 use TypechoPlugin\SEOKit\Service\TrustedUrlResolver;
 use Widget\ActionInterface;
@@ -149,6 +149,10 @@ final class AdminAction extends Widget implements ActionInterface
             case 'refresh_health_audit':
                 $this->requireRole($user, 'administrator');
                 $this->handleRefreshHealthAudit();
+                break;
+            case 'check_seobeer_intel':
+                $this->requireRole($user, 'administrator');
+                $this->handleCheckSeoBeerIntel();
                 break;
             default:
                 $this->emitJson(400, ['ok' => false, 'error' => '未知操作类型。']);
@@ -566,6 +570,12 @@ final class AdminAction extends Widget implements ActionInterface
         );
         if ($res['ok']) {
             EcosystemBridge::purgeSpeedKitAll();
+            $warning = (string) ($res['warning'] ?? '');
+            if ($warning !== '') {
+                $this->redirectPanel('redirects', '重定向规则已保存。' . $warning, 'notice');
+
+                return;
+            }
         }
         $this->redirectPanel(
             'redirects',
@@ -705,6 +715,44 @@ final class AdminAction extends Widget implements ActionInterface
     {
         AdminMaintenanceService::clearDiagnosticLogs();
         $this->redirectPanel('tools', '已清空脱敏诊断日志。', 'success');
+    }
+
+    private function handleCheckSeoBeerIntel(): void
+    {
+        $cool = PublicCache::get(
+            SeoBeerClient::COOLDOWN_NS,
+            SeoBeerClient::COOLDOWN_KEY,
+            SeoBeerClient::COOLDOWN_SECONDS,
+            true
+        );
+        if ($cool !== null) {
+            $this->redirectPanel('tools', '操作过于频繁，请在 10 秒后重试手动同步 SEO.Beer 情报。', 'notice');
+
+            return;
+        }
+        PublicCache::put(
+            SeoBeerClient::COOLDOWN_NS,
+            SeoBeerClient::COOLDOWN_KEY,
+            (string) time(),
+            SeoBeerClient::COOLDOWN_SECONDS,
+            true
+        );
+
+        $res = SeoBeerClient::fetchLatestIntel();
+        if ($res['ok']) {
+            $msg = $res['partialErrors'] !== []
+                ? '已部分同步 SEO.Beer 最新情报快照（部分接口暂不可用：' . implode('；', $res['partialErrors']) . '）。'
+                : '已从 SEO.Beer 同步最新搜索算法、爬虫矩阵与官方文档变更快照。';
+            $this->redirectPanel('tools', $msg, $res['partialErrors'] !== [] ? 'notice' : 'success');
+
+            return;
+        }
+
+        $this->redirectPanel(
+            'tools',
+            '手动查询 SEO.Beer 失败：' . $res['error'] . '（已保留原有本地快照）。',
+            'notice'
+        );
     }
 
     private function emitDownload(string $filename, string $contentType, string $body): void

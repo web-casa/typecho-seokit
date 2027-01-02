@@ -84,6 +84,7 @@ final class ConfigManager
             'llmsKeyFacts' => '',
             'llmsContact' => '',
             'enableMarkdownDelivery' => 0,
+            'enableMarkdownNegotiation' => 0,
             'enableAiAssistant' => 0,
             'aiApiEndpoint' => '',
             'aiApiKey' => '',
@@ -322,6 +323,9 @@ final class ConfigManager
             'llmsKeyFacts' => self::normalizeMultiline(self::toString($input['llmsKeyFacts'] ?? '')),
             'llmsContact' => self::normalizeMultiline(self::toString($input['llmsContact'] ?? '')),
             'enableMarkdownDelivery' => self::toFlag($input['enableMarkdownDelivery'] ?? $d['enableMarkdownDelivery']),
+            'enableMarkdownNegotiation' => self::toFlag(
+                $input['enableMarkdownNegotiation'] ?? $d['enableMarkdownNegotiation']
+            ),
             'enableAiAssistant' => self::toFlag($input['enableAiAssistant'] ?? $d['enableAiAssistant']),
             'aiApiEndpoint' => $aiEndpoint,
             'aiApiKey' => (string) preg_replace(
@@ -543,6 +547,7 @@ final class ConfigManager
             'llmsKeyFacts',
             'llmsContact',
             'enableMarkdownDelivery',
+            'enableMarkdownNegotiation',
             'enableAiAssistant',
             'enableFallbackSitemap',
             'enableRobotsRoute',

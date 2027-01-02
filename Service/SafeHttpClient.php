@@ -171,6 +171,22 @@ final class SafeHttpClient
     }
 
     /**
+     * Send an SSRF-guarded GET request (reuses DNS pinning, primary-IP check, no redirects, gzip decode, size cap).
+     *
+     * @param array<int, string> $headers
+     * @return array{ok: bool, status: int, body: string, error: string}
+     */
+    public static function get(
+        string $url,
+        array $headers = [],
+        int $timeoutSec = self::DEFAULT_TIMEOUT_SEC,
+        bool $httpsOnly = true,
+        int $maxBytes = self::MAX_RESPONSE_BYTES
+    ): array {
+        return self::request('GET', $url, '', $headers, $timeoutSec, $httpsOnly, $maxBytes);
+    }
+
+    /**
      * Send an SSRF-guarded POST request.
      *
      * @param array<int, string> $headers
@@ -183,6 +199,22 @@ final class SafeHttpClient
         int $timeoutSec = self::DEFAULT_TIMEOUT_SEC,
         bool $httpsOnly = true,
         int $maxBytes = self::MAX_RESPONSE_BYTES
+    ): array {
+        return self::request('POST', $url, $body, $headers, $timeoutSec, $httpsOnly, $maxBytes);
+    }
+
+    /**
+     * @param array<int, string> $headers
+     * @return array{ok: bool, status: int, body: string, error: string}
+     */
+    private static function request(
+        string $method,
+        string $url,
+        string $body,
+        array $headers,
+        int $timeoutSec,
+        bool $httpsOnly,
+        int $maxBytes
     ): array {
         if (!function_exists('curl_init')) {
             return ['ok' => false, 'status' => 0, 'body' => '', 'error' => '服务器未启用 cURL 扩展。'];
@@ -212,8 +244,6 @@ final class SafeHttpClient
         /** @var array<int, mixed> $opts */
         $opts = [
             CURLOPT_URL => $cleanUrl,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_FOLLOWLOCATION => false,
@@ -226,6 +256,7 @@ final class SafeHttpClient
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_FRESH_CONNECT => true,
             CURLOPT_FORBID_REUSE => true,
+            CURLOPT_ENCODING => '',
             CURLOPT_USERAGENT => 'SEOKit-Typecho/' . ConfigManager::VERSION,
             CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (
                 &$responseBody,
@@ -243,6 +274,13 @@ final class SafeHttpClient
                 return $len;
             }
         ];
+
+        if ($method === 'POST') {
+            $opts[CURLOPT_POST] = true;
+            $opts[CURLOPT_POSTFIELDS] = $body;
+        } else {
+            $opts[CURLOPT_HTTPGET] = true;
+        }
 
         if (defined('CURLOPT_PROTOCOLS')) {
             $opts[CURLOPT_PROTOCOLS] = $protocols;

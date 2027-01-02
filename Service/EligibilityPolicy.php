@@ -73,7 +73,9 @@ final class EligibilityPolicy
             $parts[] = 'nosnippet';
         }
         if (!$noindex && !$nosnippet) {
+            $parts[] = 'max-snippet:-1';
             $parts[] = 'max-image-preview:large';
+            $parts[] = 'max-video-preview:-1';
         }
 
         return implode(', ', $parts);

@@ -33,6 +33,7 @@ final class SettingsFormRenderer
         $activeAdvCount = ConfigManager::countActiveAdvanced($config);
         $synergy = SynergyDetector::inspect($config, $options);
         $synergy['themeEscaping'] = SynergyDetector::inspectThemeEscaping($options);
+        $synergy['themeTechnicalSeo'] = SynergyDetector::inspectThemeTechnicalSeo($options);
         $cssUrl =
             rtrim((string) $options->pluginUrl, '/')
             . '/SEOKit/assets/admin.css?v='
@@ -87,15 +88,32 @@ final class SettingsFormRenderer
         $skLabel = $speedKitActive ? '✅ 已联动失效' : 'ℹ️ 未启用';
         $secLabel = $securityKitActive ? '✅ 已共存' : 'ℹ️ 未启用';
 
-        $themeEsc = is_array($synergy['themeEscaping'])
-            ? $synergy['themeEscaping']
-            : ['ok' => true, 'unescapedFiles' => []];
+        $themeEsc = $synergy['themeEscaping'];
         $themeEscFiles = is_array($themeEsc['unescapedFiles'] ?? null) ? $themeEsc['unescapedFiles'] : [];
         $themeEscLabel = (bool) ($themeEsc['ok'] ?? true)
             ? '✅ 未检出直接方法输出（启发式：6 个核心模板）'
             : '⚠️ 启发式检出 '
             . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
             . ' 含 ->title()/->fields->*() 调用，请确认已用 htmlspecialchars($this->title) 等方式转义';
+
+        $themeTech = $synergy['themeTechnicalSeo'];
+        $techIssues = [];
+        if (!(bool) ($themeTech['hasViewport'] ?? true)) {
+            $techIssues[] = '未检出 <meta name="viewport">（移动端/CWV 风险）';
+        }
+        $staticRobotsFiles = is_array($themeTech['staticRobotsFiles'] ?? null) ? $themeTech['staticRobotsFiles'] : [];
+        if ($staticRobotsFiles !== []) {
+            $techIssues[] = '硬编码 robots 标签：' . implode('、', array_map('strval', $staticRobotsFiles));
+        }
+        $hijackFiles = is_array($themeTech['backButtonHijackFiles'] ?? null) ? $themeTech['backButtonHijackFiles'] : [];
+        if ($hijackFiles !== []) {
+            $techIssues[] =
+                '启发式检出可疑后退键劫持脚本（pushState+popstate）：'
+                . implode('、', array_map('strval', $hijackFiles));
+        }
+        $themeTechLabel = $techIssues === []
+            ? '✅ Viewport 正常 · 未检出后退劫持脚本'
+            : '⚠️ ' . TextHelper::escHtml(implode('；', $techIssues));
 
         // Stylesheet & diagnostic synergy card
         $diagHtml =
@@ -131,6 +149,9 @@ final class SettingsFormRenderer
             . '）</div>'
             . '<div>主题输出转义：'
             . $themeEscLabel
+            . '</div>'
+            . '<div>主题技术与反劫持：'
+            . $themeTechLabel
             . '</div>'
             . '<div>CacheKit 对象缓存：'
             . $ckLabel
@@ -604,6 +625,22 @@ final class SettingsFormRenderer
                 (string) $config['enableMarkdownDelivery'],
                 '公开文章纯净 Markdown 交付',
                 ''
+            )
+        );
+        self::addAdvInput(
+            $form,
+            new Radio(
+                'enableMarkdownNegotiation',
+                [
+                    '0' => '关闭（默认，推荐开启全页 CDN/SpeedKit 时保持关闭）',
+                    '1' => '启用（仅响应显式 Accept: text/markdown）'
+                ],
+                (string) $config['enableMarkdownNegotiation'],
+                '单篇页面 Accept: text/markdown 内容协商',
+                self::fieldIntro(
+                    '需同时开启上方 Markdown 交付开关；严格忽略 */* 与 text/*，仅在显式请求 text/markdown 时直出 Markdown 并附带 Vary: Accept 与 canonical Link 头。',
+                    '若前置 CDN 未按 Vary: Accept 分离缓存键，请保持关闭。'
+                )
             )
         );
         self::addAdvInput(

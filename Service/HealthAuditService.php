@@ -21,6 +21,9 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 final class HealthAuditService
 {
     public const VALID_ISSUES = [
+        'canonical_noindex_conflict',
+        'schema_missing_required',
+        'nosnippet_on_public',
         'duplicate_title',
         'missing_desc',
         'duplicate_desc',
@@ -32,7 +35,10 @@ final class HealthAuditService
         'missing_img_alt',
         'thin_content',
         'stale_cornerstone',
-        'outdated_year_or_stale'
+        'outdated_year_or_stale',
+        'fake_freshness_year',
+        'thin_indexable_terms',
+        'img_cls_or_lcp_risk'
     ];
 
     /** @var int 180 days in seconds for cornerstone freshness warning */
@@ -45,10 +51,10 @@ final class HealthAuditService
     public const SNAPSHOT_TTL_SECONDS = 900;
     public const STALE_SNAPSHOT_TTL_SECONDS = 604800;
     public const COLD_START_DEFER_THRESHOLD = 2000;
-    private const CACHE_NS_OVERVIEW = 'health_audit_ov_v2';
-    private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v2';
-    private const CACHE_NS_LINKS_META = 'health_audit_links_meta_v2';
-    private const CACHE_NS_LINKS_CHUNK = 'health_audit_links_c_v2';
+    private const CACHE_NS_OVERVIEW = 'health_audit_ov_v3';
+    private const CACHE_NS_OVERVIEW_LATEST = 'health_audit_ov_latest_v3';
+    private const CACHE_NS_LINKS_META = 'health_audit_links_meta_v3';
+    private const CACHE_NS_LINKS_CHUNK = 'health_audit_links_c_v3';
 
     /**
      * @return array{
@@ -62,13 +68,14 @@ final class HealthAuditService
      *   redirects: int,
      *   logs404: int,
      *   healthScore: int,
+     *   tierCounts: array{P0: int, P1: int, P2: int},
      *   generatedAt: int,
      *   fromCache: bool,
      *   stale: bool,
      *   deferred: bool,
      *   cacheSaved: bool,
      *   cacheBackend: string,
-     *   issues: array<int, array{key: string, label: string, severity: string, count: int, tab: string, desc: string}>,
+     *   issues: array<int, array{key: string, label: string, severity: string, tier: string, evidence: string, count: int, tab: string, desc: string}>,
      *   issueCids: array<string, array<int, int>>
      * }
      */
@@ -93,95 +100,175 @@ final class HealthAuditService
         $log404Cnt = is_object($log404CntObj) ? (int) $log404CntObj->cnt : 0;
 
         $issueMeta = [
-            'kw_cannibalization' => [
-                'label' => '焦点关键词蚕食',
+            'canonical_noindex_conflict' => [
+                'label' => 'noindex 与异页 Canonical 信号冲突',
                 'severity' => 'high',
+                'tier' => 'P0',
+                'evidence' => 'official',
                 'tab' => 'bulk',
-                'desc' => '多篇公开内容使用相同的焦点关键词'
+                'desc' => '同时设置禁止收录与异页规范地址，易导致 Google 误判（前台已自动抑制异页 Canonical）'
+            ],
+            'schema_missing_required' => [
+                'label' => 'SoftwareApplication 缺少必填价格',
+                'severity' => 'high',
+                'tier' => 'P0',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => '未填价格（免费填 0）会触发 Google 富结果报错，前台已自动回退为 TechArticle'
+            ],
+            'nosnippet_on_public' => [
+                'label' => '公开可索引页面启用了 nosnippet',
+                'severity' => 'medium',
+                'tier' => 'P0',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => 'Google 官方规定 nosnippet 将直接熔断搜索摘要与 AI Overviews / AI Mode 引用资格'
             ],
             'broken_or_redirected_links' => [
                 'label' => '死链或指向 301 的站内旧链',
                 'severity' => 'high',
+                'tier' => 'P0',
+                'evidence' => 'official',
                 'tab' => 'links',
                 'desc' => '正文中包含已失效或被重定向的站内链接'
+            ],
+            'kw_cannibalization' => [
+                'label' => '焦点关键词蚕食',
+                'severity' => 'high',
+                'tier' => 'P1',
+                'evidence' => 'heuristic',
+                'tab' => 'bulk',
+                'desc' => '多篇可索引公开内容使用相同的焦点关键词'
+            ],
+            'duplicate_title' => [
+                'label' => '重复 SEO 标题',
+                'severity' => 'high',
+                'tier' => 'P1',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => '多篇可索引内容按模板渲染后的最终标题完全相同'
+            ],
+            'duplicate_desc' => [
+                'label' => '重复 Meta 描述',
+                'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => '多篇可索引公开内容自定义描述完全相同'
+            ],
+            'fake_freshness_year' => [
+                'label' => '动态年份模板疑似伪造新鲜度',
+                'severity' => 'high',
+                'tier' => 'P1',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => '标题含 %%currentyear%% 但正文超 180 天未修改（2027.01 Core Update 时效性重点）'
+            ],
+            'outdated_year_or_stale' => [
+                'label' => '标题含往年年份且超一年未更新',
+                'severity' => 'low',
+                'tier' => 'P1',
+                'evidence' => 'official',
+                'tab' => 'bulk',
+                'desc' => '标题写死往年年份（< 今年）且超过 365 天未更新，建议核实内容与版本号'
+            ],
+            'thin_content' => [
+                'label' => '薄内容风险（<150 字/词）',
+                'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'heuristic',
+                'tab' => 'bulk',
+                'desc' => '可索引文章篇幅过短，易陷入“已抓取未编入索引”'
+            ],
+            'thin_indexable_terms' => [
+                'label' => '空/薄分类或强制索引薄标签（≤1 篇）',
+                'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'heuristic',
+                'tab' => 'terms',
+                'desc' => '允许索引但内容过少的分类/标签易造成索引膨胀'
             ],
             'canonical_non_self' => [
                 'label' => '非自引用 Canonical',
                 'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'official',
                 'tab' => 'bulk',
                 'desc' => '规范地址指向其他 URL，不会进入 Sitemap'
             ],
             'noindex_public' => [
                 'label' => '公开但设为 noindex',
                 'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'official',
                 'tab' => 'bulk',
-                'desc' => '已公开发布但显式禁止搜索引擎收录'
-            ],
-            'duplicate_title' => [
-                'label' => '重复 SEO 标题',
-                'severity' => 'high',
-                'tab' => 'bulk',
-                'desc' => '多篇公开内容最终标题完全相同'
-            ],
-            'duplicate_desc' => [
-                'label' => '重复 Meta 描述',
-                'severity' => 'medium',
-                'tab' => 'bulk',
-                'desc' => '多篇公开内容自定义描述完全相同'
-            ],
-            'missing_desc' => [
-                'label' => '缺少手写 Meta 描述',
-                'severity' => 'low',
-                'tab' => 'bulk',
-                'desc' => '建议补充概括核心价值的手写摘要'
+                'desc' => '已公开发布但显式禁止搜索引擎收录（仅信息展示，不扣重复/薄内容分）'
             ],
             'orphan_posts' => [
                 'label' => '零入链孤岛内容',
                 'severity' => 'medium',
+                'tier' => 'P1',
+                'evidence' => 'heuristic',
                 'tab' => 'links',
-                'desc' => '没有任何其他公开内容链向此页面'
+                'desc' => '没有任何其他公开内容链向此可索引页面'
+            ],
+            'missing_desc' => [
+                'label' => '缺少手写 Meta 描述',
+                'severity' => 'low',
+                'tier' => 'P2',
+                'evidence' => 'heuristic',
+                'tab' => 'bulk',
+                'desc' => '建议为可索引页面补充概括核心价值的手写摘要'
             ],
             'missing_img_alt' => [
                 'label' => '图片缺少 Alt 文本',
                 'severity' => 'low',
+                'tier' => 'P2',
+                'evidence' => 'official',
                 'tab' => 'bulk',
                 'desc' => '正文存在未填写替代文本的图片'
             ],
-            'thin_content' => [
-                'label' => '薄内容风险（<150 字/词）',
-                'severity' => 'medium',
+            'img_cls_or_lcp_risk' => [
+                'label' => '原生 HTML 图片缺宽高或首图 lazy-load（CWV/Agentic）',
+                'severity' => 'low',
+                'tier' => 'P2',
+                'evidence' => 'official',
                 'tab' => 'bulk',
-                'desc' => '篇幅过短易陷入已抓取未编入索引'
+                'desc' => '原生 <img> 缺 width/height 易拉高 CLS，首图 loading="lazy" 易拖慢 LCP'
             ],
             'stale_cornerstone' => [
                 'label' => '基石长文超过 180 天未更新',
                 'severity' => 'low',
+                'tier' => 'P2',
+                'evidence' => 'heuristic',
                 'tab' => 'bulk',
-                'desc' => '建议复核时效数据与版本号以维持 AI 引用优势'
-            ],
-            'outdated_year_or_stale' => [
-                'label' => '标题含过期年份且超一年未更新',
-                'severity' => 'low',
-                'tab' => 'bulk',
-                'desc' => '标题含往年年份且超过 365 天未更新，建议复核时效性'
+                'desc' => '建议复核时效数据与版本号以维持搜索与 AI 引用优势'
             ]
         ];
 
         $issues = [];
+        $tierCounts = ['P0' => 0, 'P1' => 0, 'P2' => 0];
         $penalty = 0;
         foreach ($issueMeta as $key => $info) {
             $cnt = count($dataset['issueCids'][$key] ?? []);
+            $tier = $info['tier'];
+            if ($cnt > 0) {
+                $tierCounts[$tier] += $cnt;
+            }
             $issues[] = [
                 'key' => $key,
                 'label' => $info['label'],
                 'severity' => $info['severity'],
+                'tier' => $tier,
+                'evidence' => $info['evidence'],
                 'count' => $cnt,
                 'tab' => $info['tab'],
                 'desc' => $info['desc']
             ];
-            if ($cnt > 0 && $dataset['totalPublic'] > 0) {
-                $ratio = min(1.0, $cnt / $dataset['totalPublic']);
-                $weight = $info['severity'] === 'high' ? 18.0 : ($info['severity'] === 'medium' ? 10.0 : 5.0);
+            if ($cnt > 0 && $dataset['totalPublic'] > 0 && $key !== 'noindex_public') {
+                $denom = $key === 'thin_indexable_terms' ? max(1, $cnt + 5) : $dataset['totalPublic'];
+                $ratio = min(1.0, $cnt / $denom);
+                $weight = $info['severity'] === 'high' ? 16.0 : ($info['severity'] === 'medium' ? 8.0 : 4.0);
                 $penalty += (int) round($ratio * $weight);
             }
         }
@@ -199,6 +286,7 @@ final class HealthAuditService
             'redirects' => $redirCnt,
             'logs404' => $log404Cnt,
             'healthScore' => $dataset['deferred'] ? 0 : $healthScore,
+            'tierCounts' => $dataset['deferred'] ? ['P0' => 0, 'P1' => 0, 'P2' => 0] : $tierCounts,
             'generatedAt' => $dataset['generatedAt'],
             'fromCache' => $dataset['fromCache'],
             'stale' => $dataset['stale'],
@@ -495,6 +583,9 @@ final class HealthAuditService
         $page = max(1, $page);
         $pageSize = max(1, min(100, $pageSize));
         $issue = in_array($issue, self::VALID_ISSUES, true) ? $issue : '';
+        if ($issue === 'broken_or_redirected_links' || $issue === 'thin_indexable_terms') {
+            return ['total' => 0, 'rows' => []];
+        }
         $query = TextHelper::trim($query);
 
         $hasWildcard = strpbrk($query, '%_\\') !== false;
@@ -877,7 +968,18 @@ final class HealthAuditService
         while (true) {
             $rows = $db->fetchAll(
                 $db
-                    ->select('cid', 'title', 'slug', 'created', 'modified', 'text', 'type', 'status', 'password')
+                    ->select(
+                        'cid',
+                        'title',
+                        'slug',
+                        'created',
+                        'modified',
+                        'text',
+                        'type',
+                        'status',
+                        'password',
+                        'authorId'
+                    )
                     ->from('table.contents')
                     ->where('type IN ?', ['post', 'page'])
                     ->where('status = ?', 'publish')
@@ -934,10 +1036,11 @@ final class HealthAuditService
             }
 
             $catsByCid = [];
+            $catNamesByCid = [];
             foreach (array_chunk($cids, 500) as $chunk) {
                 $relRows = $db->fetchAll(
                     $db
-                        ->select('r.cid', 'r.mid')
+                        ->select('r.cid', 'r.mid', 'm.name')
                         ->from('table.relationships AS r')
                         ->join('table.metas AS m', 'm.mid = r.mid')
                         ->where('m.type = ?', 'category')
@@ -945,7 +1048,31 @@ final class HealthAuditService
                 );
                 foreach ($relRows as $rel) {
                     if (is_array($rel) && isset($rel['cid'], $rel['mid'])) {
-                        $catsByCid[(int) $rel['cid']][] = (int) $rel['mid'];
+                        $rCid = (int) $rel['cid'];
+                        $catsByCid[$rCid][] = (int) $rel['mid'];
+                        if (!isset($catNamesByCid[$rCid]) && isset($rel['name'])) {
+                            $catNamesByCid[$rCid] = TextHelper::trim((string) $rel['name']);
+                        }
+                    }
+                }
+            }
+
+            $authorIds = [];
+            foreach ($rows as $row) {
+                if (is_array($row) && isset($row['authorId']) && (int) $row['authorId'] > 0) {
+                    $authorIds[(int) $row['authorId']] = (int) $row['authorId'];
+                }
+            }
+            $authorsById = [];
+            if ($authorIds !== []) {
+                foreach (array_chunk(array_values($authorIds), 500) as $uChunk) {
+                    $uRows = $db->fetchAll(
+                        $db->select('uid', 'screenName')->from('table.users')->where('uid IN ?', $uChunk)
+                    );
+                    foreach ($uRows as $ur) {
+                        if (is_array($ur) && isset($ur['uid'])) {
+                            $authorsById[(int) $ur['uid']] = TextHelper::trim((string) ($ur['screenName'] ?? ''));
+                        }
                     }
                 }
             }
@@ -980,58 +1107,98 @@ final class HealthAuditService
                     $bad++;
                 }
 
-                if (EligibilityPolicy::isSearchIndexable($row, $meta, $fields, $selfUrl, $now, $resolver)) {
+                $isIndexable = EligibilityPolicy::isSearchIndexable($row, $meta, $fields, $selfUrl, $now, $resolver);
+                if ($isIndexable) {
                     $indexable++;
                 }
 
-                $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace(
-                    TextHelper::trim((string) $meta['seo_title']) !== ''
-                        ? (string) $meta['seo_title']
-                        : (string) ($row['title'] ?? '')
-                ));
-                if ($effTitle !== '') {
-                    $titleGroups[$effTitle][] = $cid;
-                }
-
-                $seoDesc = TextHelper::trim((string) $meta['seo_desc']);
-                if ($seoDesc === '') {
-                    $issueMap['missing_desc'][$cid] = $cid;
-                } else {
-                    $descKey = TextHelper::strtolower(TextHelper::collapseWhitespace($seoDesc));
-                    $descGroups[$descKey][] = $cid;
-                }
-
-                $kw = TextHelper::strtolower(TextHelper::collapseWhitespace((string) $meta['focus_kw']));
-                if ($kw !== '') {
-                    $kwGroups[$kw][] = $cid;
-                }
-
-                if (($liveIncoming[$cid] ?? 0) === 0 && (int) ($meta['incoming_links'] ?? 0) === 0) {
-                    $issueMap['orphan_posts'][$cid] = $cid;
+                $rawText = (string) ($row['text'] ?? '');
+                $plainForVars = TextHelper::markdownToPlainText($rawText);
+                $autoExcerpt = $plainForVars !== '' ? TextHelper::truncate($plainForVars, 155) : '';
+                $rawSeoTitle = TextHelper::trim((string) $meta['seo_title']);
+                $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
+                $titleTpl = $rawSeoTitle !== '' ? $rawSeoTitle : (string) ($config[$tplKey] ?? '%%title%%');
+                $renderedTitle = TemplateVars::render($titleTpl, [
+                    'title' => (string) ($row['title'] ?? ''),
+                    'sitename' => $siteName,
+                    'sitedesc' => $siteDesc,
+                    'sep' => $sep,
+                    'category' => $catNamesByCid[$cid] ?? '',
+                    'author' => $authorsById[(int) ($row['authorId'] ?? 0)] ?? '',
+                    'excerpt' => $autoExcerpt,
+                    'current_year' => (string) $currentYear
+                ]);
+                if ($renderedTitle === '') {
+                    $renderedTitle = $siteName;
                 }
 
                 $metaNoindex = (int) ($meta['robots_noindex'] ?? 0);
-                if ($metaNoindex === 1 || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields)) {
+                $isNoindex =
+                    $metaNoindex === 1 || $metaNoindex === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields);
+                if ($isNoindex) {
                     $issueMap['noindex_public'][$cid] = $cid;
                 }
 
                 $customCanonical = EligibilityPolicy::resolveEffectiveCanonical($meta, $fields);
-                if (
+                $isNonSelfCanonical =
                     $customCanonical !== ''
                     && $selfUrl !== ''
-                    && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl)
-                ) {
+                    && !$resolver->isSameCanonicalTarget($customCanonical, $selfUrl);
+                if ($isNonSelfCanonical) {
                     $issueMap['canonical_non_self'][$cid] = $cid;
                 }
 
-                $rawText = (string) ($row['text'] ?? '');
+                if ($isNoindex && $isNonSelfCanonical) {
+                    $issueMap['canonical_noindex_conflict'][$cid] = $cid;
+                }
+
+                if ($type === 'post' && (string) ($meta['schema_type'] ?? '') === 'SoftwareApplication') {
+                    $swData = SchemaGraphBuilder::normalizeSchemaData($meta['schema_data'] ?? '');
+                    if (($swData['app_price'] ?? '') === '') {
+                        $issueMap['schema_missing_required'][$cid] = $cid;
+                    }
+                }
+
+                if ($isIndexable && (int) ($meta['robots_nosnippet'] ?? 0) === 1) {
+                    $issueMap['nosnippet_on_public'][$cid] = $cid;
+                }
+
+                // Only evaluate competition/thinness/duplication across indexable pages.
+                if ($isIndexable) {
+                    $effTitle = TextHelper::strtolower(TextHelper::collapseWhitespace($renderedTitle));
+                    if ($effTitle !== '') {
+                        $titleGroups[$effTitle][] = $cid;
+                    }
+
+                    $seoDesc = TextHelper::trim((string) $meta['seo_desc']);
+                    if ($seoDesc === '') {
+                        $issueMap['missing_desc'][$cid] = $cid;
+                    } else {
+                        $descKey = TextHelper::strtolower(TextHelper::collapseWhitespace($seoDesc));
+                        $descGroups[$descKey][] = $cid;
+                    }
+
+                    $kw = TextHelper::strtolower(TextHelper::collapseWhitespace((string) $meta['focus_kw']));
+                    if ($kw !== '') {
+                        $kwGroups[$kw][] = $cid;
+                    }
+
+                    if (($liveIncoming[$cid] ?? 0) === 0 && (int) ($meta['incoming_links'] ?? 0) === 0) {
+                        $issueMap['orphan_posts'][$cid] = $cid;
+                    }
+                }
+
                 if (self::hasMissingImageAlt($rawText)) {
                     $issueMap['missing_img_alt'][$cid] = $cid;
                 }
+                if (self::hasImageClsOrLcpRisk($rawText)) {
+                    $issueMap['img_cls_or_lcp_risk'][$cid] = $cid;
+                }
 
-                $plain = TextHelper::markdownToPlainText($rawText);
-                if (TextHelper::countContentUnits($plain) < 150) {
-                    $issueMap['thin_content'][$cid] = $cid;
+                if ($isIndexable) {
+                    if (TextHelper::countContentUnits($plainForVars) < 150) {
+                        $issueMap['thin_content'][$cid] = $cid;
+                    }
                 }
 
                 $lastMod = max((int) ($row['created'] ?? 0), (int) ($row['modified'] ?? 0));
@@ -1043,21 +1210,16 @@ final class HealthAuditService
                     $issueMap['stale_cornerstone'][$cid] = $cid;
                 }
 
+                $usesDynamicYear = strpos($rawSeoTitle, '%%currentyear%%') !== false;
+                if ($usesDynamicYear && $lastMod > 0 && ($now - $lastMod) > self::STALE_CORNERSTONE_SECONDS) {
+                    $issueMap['fake_freshness_year'][$cid] = $cid;
+                }
+
                 if ($lastMod > 0 && ($now - $lastMod) > self::OUTDATED_CONTENT_SECONDS) {
-                    $rawSeoTitle = TextHelper::trim((string) $meta['seo_title']);
-                    $tplKey = $type === 'page' ? 'pageTitleTemplate' : 'postTitleTemplate';
-                    $titleTpl = $rawSeoTitle !== '' ? $rawSeoTitle : (string) ($config[$tplKey] ?? '%%title%%');
-                    $titleForYear = TemplateVars::render($titleTpl, [
-                        'title' => (string) ($row['title'] ?? ''),
-                        'sitename' => $siteName,
-                        'sitedesc' => $siteDesc,
-                        'sep' => $sep,
-                        'current_year' => (string) $currentYear
-                    ]);
-                    if (preg_match_all('/(?<!\d)(20\d{2})(?!\d)/', $titleForYear, $ym) > 0) {
+                    if (preg_match_all('/(?<!\d)(20\d{2})(?!\d)/', $renderedTitle, $ym) > 0) {
                         foreach ($ym[1] as $yStr) {
                             $yr = (int) $yStr;
-                            if ($yr >= 2000 && $yr <= ($currentYear - 2)) {
+                            if ($yr >= 2000 && $yr < $currentYear) {
                                 $issueMap['outdated_year_or_stale'][$cid] = $cid;
                                 break;
                             }
@@ -1111,11 +1273,26 @@ final class HealthAuditService
             foreach ($entry['links'] as $path => $anchor) {
                 $matchedRedir = $redirectExact[$path] ?? null;
                 if ($matchedRedir === null) {
+                    $bestPrefix = null;
+                    $bestPrefixLen = -1;
                     foreach ($redirectPrefix as $pr) {
                         if ($path === $pr['prefix'] || strpos($path, $pr['prefix'] . '/') === 0) {
-                            $matchedRedir = $pr;
-                            break;
+                            $pLen = strlen($pr['prefix']);
+                            if ($pLen > $bestPrefixLen) {
+                                $bestPrefixLen = $pLen;
+                                $bestPrefix = $pr;
+                            }
                         }
+                    }
+                    if ($bestPrefix !== null) {
+                        $matchedRedir = [
+                            'target' => RedirectManager::resolveMatchedTarget([
+                                'source_path' => $bestPrefix['prefix'],
+                                'match_type' => 'prefix',
+                                'target_url' => $bestPrefix['target']
+                            ], $path),
+                            'code' => $bestPrefix['code']
+                        ];
                     }
                 }
                 if ($matchedRedir !== null) {
@@ -1149,6 +1326,47 @@ final class HealthAuditService
                     ];
                 }
             }
+        }
+
+        // Detect indexable thin/empty categories or explicitly indexed thin tags (<= 1 post).
+        try {
+            $termRows = $db->fetchAll(
+                $db
+                    ->select('mid', 'type', 'count')
+                    ->from('table.metas')
+                    ->where('type IN ?', ['category', 'tag'])
+                    ->where('count <= ?', 1)
+            );
+            $catMids = [];
+            $tagMids = [];
+            foreach ($termRows as $tr) {
+                if (!is_array($tr) || !isset($tr['mid'], $tr['type'])) {
+                    continue;
+                }
+                if ((string) $tr['type'] === 'category') {
+                    $catMids[] = (int) $tr['mid'];
+                } else {
+                    $tagMids[] = (int) $tr['mid'];
+                }
+            }
+            $catMetas = MetaRepository::findManyByIds($db, 'category', $catMids);
+            $tagMetas = MetaRepository::findManyByIds($db, 'tag', $tagMids);
+            $noindexTagsDefault = (int) ($config['noindexTags'] ?? 1) === 1;
+            foreach ($catMids as $mid) {
+                $tNoindex = (int) ($catMetas[$mid]['robots_noindex'] ?? 0);
+                if ($tNoindex !== 1) {
+                    $issueMap['thin_indexable_terms'][$mid] = $mid;
+                }
+            }
+            foreach ($tagMids as $mid) {
+                $tNoindex = (int) ($tagMetas[$mid]['robots_noindex'] ?? 0);
+                $isTermIndexed = $tNoindex === 2 || $tNoindex === 0 && !$noindexTagsDefault;
+                if ($isTermIndexed) {
+                    $issueMap['thin_indexable_terms'][$mid] = $mid;
+                }
+            }
+        } catch (Throwable $e) {
+            DiagnosticLogger::record('audit_thin_terms', $e->getMessage());
         }
 
         $issueCids = [];
@@ -1332,6 +1550,31 @@ final class HealthAuditService
                     return true;
                 }
             }
+        }
+
+        return false;
+    }
+
+    /**
+     * Flag raw HTML <img> missing explicit width/height (CLS risk) or first image using loading="lazy" (LCP risk).
+     */
+    private static function hasImageClsOrLcpRisk(string $rawText): bool
+    {
+        if (preg_match_all('/<img\b([^>]*)>/i', $rawText, $html) <= 0) {
+            return false;
+        }
+        $idx = 0;
+        foreach ($html[1] as $attrs) {
+            $attrStr = (string) $attrs;
+            $hasWidth = preg_match('/(?:\A|\s)width\s*=/i', $attrStr) === 1;
+            $hasHeight = preg_match('/(?:\A|\s)height\s*=/i', $attrStr) === 1;
+            if (!$hasWidth || !$hasHeight) {
+                return true;
+            }
+            if ($idx === 0 && preg_match('/(?:\A|\s)loading\s*=\s*(?:"lazy"|\'lazy\'|lazy\b)/i', $attrStr) === 1) {
+                return true;
+            }
+            $idx++;
         }
 
         return false;

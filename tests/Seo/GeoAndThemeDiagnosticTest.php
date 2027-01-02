@@ -253,10 +253,11 @@ final class GeoAndThemeDiagnosticTest extends TypechoSqliteTestCase
         ]);
 
         $ov = HealthAuditService::computeOverview($this->db, $options, $now, true, false);
-        self::assertCount(12, $ov['issues']);
+        self::assertCount(18, $ov['issues']);
         self::assertContains($cidOutdated, $ov['issueCids']['outdated_year_or_stale']);
         self::assertNotContains($cidDynamicYear, $ov['issueCids']['outdated_year_or_stale']);
         self::assertNotContains($cidFreshOldYear, $ov['issueCids']['outdated_year_or_stale']);
+        self::assertContains($cidDynamicYear, $ov['issueCids']['fake_freshness_year']);
 
         $drill = HealthAuditService::queryBulkContents($this->db, $options, 'outdated_year_or_stale', '', 1, 20, $now);
         self::assertSame(1, $drill['total']);

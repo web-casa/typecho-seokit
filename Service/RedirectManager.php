@@ -92,7 +92,7 @@ final class RedirectManager
     /**
      * Validate and save a redirect rule with automatic chain flattening and cycle prevention.
      *
-     * @return array{ok: bool, error: string, id: int}
+     * @return array{ok: bool, error: string, id: int, warning?: string}
      */
     public static function saveRule(
         Db $db,
@@ -137,43 +137,67 @@ final class RedirectManager
                 if ($normTarget === $sourcePath) {
                     return ['ok' => false, 'error' => '源路径与目标路径相同，将造成自环重定向。', 'id' => 0];
                 }
+                if ($matchType === 'prefix' && strpos($normTarget, $sourcePath . '/') === 0) {
+                    return [
+                        'ok' => false,
+                        'error' => '前缀重定向目标禁止位于源前缀目录之下，避免子路径拼接导致无限增长循环。',
+                        'id' => 0
+                    ];
+                }
                 $targetUrl = $normTarget;
             }
         }
 
-        // Cycle prevention & chain flattening for exact same-site redirects.
-        if ($matchType === 'exact' && !$isGone && $targetUrl !== '' && $targetUrl[0] === '/') {
-            $finalTarget = self::resolveChainTarget($db, $sourcePath, $targetUrl);
-            if ($finalTarget === null) {
-                return ['ok' => false, 'error' => '检测到循环重定向（A → B → A），已拒绝保存。', 'id' => 0];
-            }
-            $targetUrl = $finalTarget;
-
-            // Flatten existing rules that pointed directly to $sourcePath so they jump straight to $targetUrl.
-            $existingIncoming = $db->fetchAll(
-                $db
-                    ->select('id', 'source_path')
-                    ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
-                    ->where('match_type = ?', 'exact')
-                    ->where('target_url = ?', $sourcePath)
-            );
-            foreach ($existingIncoming as $row) {
-                if (!is_array($row) || !isset($row['id'])) {
-                    continue;
+        // Cycle prevention across both exact and prefix rules (accounting for prefix suffix resolution).
+        if (!$isGone && $targetUrl !== '' && $targetUrl[0] === '/') {
+            if ($matchType === 'prefix') {
+                $prefixLoop = self::hasCrossRuleCycle($db, $sourcePath, $matchType, $targetUrl);
+                if ($prefixLoop) {
+                    return [
+                        'ok' => false,
+                        'error' => '检测到跨规则循环重定向（含前缀子路径拼接），已拒绝保存。',
+                        'id' => 0
+                    ];
                 }
-                if ((string) ($row['source_path'] ?? '') === $targetUrl) {
-                    $db->query(
-                        $db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where('id = ?', (int) $row['id']),
-                        Db::WRITE
-                    );
-                } else {
-                    $db->query(
-                        $db
-                            ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
-                            ->rows(['target_url' => $targetUrl])
-                            ->where('id = ?', (int) $row['id']),
-                        Db::WRITE
-                    );
+            } else {
+                $finalTarget = self::resolveChainTarget($db, $sourcePath, $targetUrl);
+                if ($finalTarget === null) {
+                    return ['ok' => false, 'error' => '检测到循环重定向（A → B → A），已拒绝保存。', 'id' => 0];
+                }
+                if (self::hasCrossRuleCycle($db, $sourcePath, $matchType, $finalTarget)) {
+                    return ['ok' => false, 'error' => '检测到与前缀规则形成的循环重定向，已拒绝保存。', 'id' => 0];
+                }
+                $targetUrl = $finalTarget;
+
+                // Flatten existing rules that pointed directly to $sourcePath so they jump straight to $targetUrl.
+                $existingIncoming = $db->fetchAll(
+                    $db
+                        ->select('id', 'source_path')
+                        ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                        ->where('match_type = ?', 'exact')
+                        ->where('target_url = ?', $sourcePath)
+                );
+                foreach ($existingIncoming as $row) {
+                    if (!is_array($row) || !isset($row['id'])) {
+                        continue;
+                    }
+                    if ((string) ($row['source_path'] ?? '') === $targetUrl) {
+                        $db->query(
+                            $db->delete('table.' . DatabaseMigrator::TABLE_REDIRECTS)->where(
+                                'id = ?',
+                                (int) $row['id']
+                            ),
+                            Db::WRITE
+                        );
+                    } else {
+                        $db->query(
+                            $db
+                                ->update('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                                ->rows(['target_url' => $targetUrl])
+                                ->where('id = ?', (int) $row['id']),
+                            Db::WRITE
+                        );
+                    }
                 }
             }
         }
@@ -197,6 +221,11 @@ final class RedirectManager
                 ->where('path_hash = ?', $hash)
                 ->limit(1)
         );
+        $soft404Warning = '';
+        if (!$isGone && $targetUrl === '/') {
+            $soft404Warning = '注意：Google 官方 404 排查指南提醒，将无等价替代页的失效 URL 重定向至首页 "/" 易被识别为 Soft 404；若内容已永久下线无替代页，建议改用 410 Gone。';
+        }
+
         if (is_array($existing) && isset($existing['id'])) {
             $id = (int) $existing['id'];
             $db->query(
@@ -208,7 +237,12 @@ final class RedirectManager
             );
             PublicCache::bumpVersion();
 
-            return ['ok' => true, 'error' => '', 'id' => $id];
+            $res = ['ok' => true, 'error' => '', 'id' => $id];
+            if ($soft404Warning !== '') {
+                $res['warning'] = $soft404Warning;
+            }
+
+            return $res;
         }
 
         $data['hits'] = 0;
@@ -217,7 +251,44 @@ final class RedirectManager
         $id = (int) $db->query($db->insert('table.' . DatabaseMigrator::TABLE_REDIRECTS)->rows($data), Db::WRITE);
         PublicCache::bumpVersion();
 
-        return ['ok' => true, 'error' => '', 'id' => $id];
+        $res = ['ok' => true, 'error' => '', 'id' => $id];
+        if ($soft404Warning !== '') {
+            $res['warning'] = $soft404Warning;
+        }
+
+        return $res;
+    }
+
+    /**
+     * Resolve effective redirect target for a matched rule.
+     * Prefix rules preserve the remaining subpath when the target is a directory/prefix URL
+     * rather than '/' or a specific file endpoint (.html/.php/.xml/.txt/.md/.pdf/.json).
+     *
+     * @param array<string, mixed> $rule
+     */
+    public static function resolveMatchedTarget(array $rule, string $matchedLocalPath): string
+    {
+        $target = (string) ($rule['target_url'] ?? '');
+        if ($target === '' || (string) ($rule['match_type'] ?? 'exact') !== 'prefix') {
+            return $target;
+        }
+        $src = TextHelper::normalizePath((string) ($rule['source_path'] ?? ''));
+        if ($src === '/' || strpos($matchedLocalPath, $src) !== 0) {
+            return $target;
+        }
+        $suffix = substr($matchedLocalPath, strlen($src));
+        if ($suffix === '' || $suffix === '/' || $target === '/') {
+            return $target;
+        }
+        if (strpos($target, '?') !== false || strpos($target, '#') !== false) {
+            return $target;
+        }
+        $targetPath = parse_url($target, PHP_URL_PATH);
+        if (is_string($targetPath) && preg_match('/\.(?:html?|php|xml|txt|md|pdf|json)$/i', $targetPath) === 1) {
+            return $target;
+        }
+
+        return rtrim($target, '/') . '/' . ltrim($suffix, '/');
     }
 
     /**
@@ -346,6 +417,7 @@ final class RedirectManager
                 exit;
             }
 
+            $target = self::resolveMatchedTarget($rule, $localPath);
             if ($target === '') {
                 return;
             }
@@ -506,6 +578,111 @@ final class RedirectManager
         if ($ids !== []) {
             $db->query($db->delete('table.' . DatabaseMigrator::TABLE_LOGS_404)->where('id IN ?', $ids), Db::WRITE);
         }
+    }
+
+    private static function hasCrossRuleCycle(Db $db, string $sourcePath, string $matchType, string $targetUrl): bool
+    {
+        try {
+            $all = $db->fetchAll(
+                $db
+                    ->select('source_path', 'match_type', 'target_url', 'status_code')
+                    ->from('table.' . DatabaseMigrator::TABLE_REDIRECTS)
+                    ->where('enabled = ?', 1)
+            );
+        } catch (Throwable $e) {
+            return false;
+        }
+
+        // Build candidate rules list with the new/updated rule replacing any matching rule.
+        $rules = [];
+        foreach ($all as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $code = (int) ($r['status_code'] ?? 301);
+            if ($code === 410 || $code === 451) {
+                continue;
+            }
+            $src = TextHelper::normalizePath((string) ($r['source_path'] ?? ''));
+            $mt = (string) ($r['match_type'] ?? 'exact');
+            $tgt = (string) ($r['target_url'] ?? '');
+            if ($src === '/' || $tgt === '' || $tgt[0] !== '/') {
+                continue;
+            }
+            if ($src === $sourcePath && $mt === $matchType) {
+                continue;
+            }
+            $rules[] = ['source_path' => $src, 'match_type' => $mt, 'target_url' => $tgt];
+        }
+        $rules[] = ['source_path' => $sourcePath, 'match_type' => $matchType, 'target_url' => $targetUrl];
+
+        $matchFromList = static function (string $path) use ($rules): ?array {
+            $bestPrefix = null;
+            $bestLen = -1;
+            foreach ($rules as $r) {
+                if ($r['match_type'] === 'exact' && $r['source_path'] === $path) {
+                    return $r;
+                }
+                if (
+                    $r['match_type'] === 'prefix'
+                    && ($path === $r['source_path'] || strpos($path, $r['source_path'] . '/') === 0)
+                ) {
+                    $len = strlen($r['source_path']);
+                    if ($len > $bestLen) {
+                        $bestLen = $len;
+                        $bestPrefix = $r;
+                    }
+                }
+            }
+
+            return $bestPrefix;
+        };
+
+        // Check probe paths for every exact rule and the new/updated rule.
+        $probes = [$sourcePath];
+        if ($matchType === 'prefix') {
+            $probes[] = rtrim($sourcePath, '/') . '/__seokit_probe';
+        }
+        foreach ($rules as $r) {
+            if ($r['match_type'] === 'exact') {
+                $probes[] = $r['source_path'];
+            } else {
+                $probes[] = $r['source_path'];
+                $probes[] = rtrim($r['source_path'], '/') . '/__seokit_probe';
+            }
+        }
+        $probes = array_values(array_unique($probes));
+
+        foreach ($probes as $start) {
+            $visited = [];
+            $cur = $start;
+            for ($hop = 0; $hop < 12; $hop++) {
+                if (isset($visited[$cur])) {
+                    return true;
+                }
+                $visited[$cur] = true;
+                $hit = $matchFromList($cur);
+                if ($hit === null) {
+                    break;
+                }
+                $next = self::resolveMatchedTarget($hit, $cur);
+                if ($next === '' || $next[0] !== '/') {
+                    break;
+                }
+                $nextNorm = TextHelper::normalizePath($next);
+                // Detect unbounded prefix-growth self-loop (e.g. /a -> /a/b or /a -> /b + /b -> /a/sub).
+                if (
+                    $hop >= 10
+                    || strlen($nextNorm) > 500
+                    || $hit['match_type'] === 'prefix' && strpos($nextNorm, rtrim($cur, '/') . '/') === 0
+                ) {
+                    return true;
+                }
+                $cur = $nextNorm;
+            }
+        }
+
+        return false;
     }
 
     private static function resolveChainTarget(Db $db, string $sourcePath, string $initialTarget): ?string

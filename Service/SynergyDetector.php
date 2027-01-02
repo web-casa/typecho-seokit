@@ -282,6 +282,60 @@ final class SynergyDetector
     }
 
     /**
+     * Heuristic theme technical SEO & anti-back-button-hijacking check (Google Nov 2026 Spam Policy FAQ).
+     *
+     * @return array{hasViewport: bool, staticRobotsFiles: array<int, string>, backButtonHijackFiles: array<int, string>}
+     */
+    public static function inspectThemeTechnicalSeo(?Options $options = null): array
+    {
+        $options = $options ?? Options::alloc();
+        $theme = is_string($options->theme) ? $options->theme : '';
+        if ($theme === '') {
+            return ['hasViewport' => true, 'staticRobotsFiles' => [], 'backButtonHijackFiles' => []];
+        }
+
+        $hasViewport = false;
+        $viewportChecked = false;
+        $staticRobots = [];
+        $hijackFiles = [];
+        foreach (['header.php', 'footer.php', 'index.php', 'post.php'] as $file) {
+            try {
+                $path = $options->themeFile($theme, $file);
+                if (!is_file($path)) {
+                    continue;
+                }
+                $code = @file_get_contents($path);
+                if (!is_string($code) || $code === '') {
+                    continue;
+                }
+                if ($file === 'header.php' || $file === 'index.php') {
+                    $viewportChecked = true;
+                    if (preg_match('/<meta\b[^>]*\bname\s*=\s*["\']viewport["\']/i', $code) === 1) {
+                        $hasViewport = true;
+                    }
+                }
+                if (preg_match('/<meta\b[^>]*\bname\s*=\s*["\']robots["\']/i', $code) === 1) {
+                    $staticRobots[] = $file;
+                }
+                if (
+                    preg_match('/history\s*\.\s*(?:pushState|replaceState)\s*\(/i', $code) === 1
+                    && preg_match('/\bpopstate\b/i', $code) === 1
+                ) {
+                    $hijackFiles[] = $file;
+                }
+            } catch (Throwable $e) {
+                continue;
+            }
+        }
+
+        return [
+            'hasViewport' => $viewportChecked ? $hasViewport : true,
+            'staticRobotsFiles' => $staticRobots,
+            'backButtonHijackFiles' => $hijackFiles
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private static function loadSitemapExpertConfig(Options $options): array

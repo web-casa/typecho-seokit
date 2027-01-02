@@ -71,7 +71,7 @@ final class PublicAction extends Widget implements ActionInterface
             return;
         }
 
-        $md = LlmsTxtGenerator::renderSingleMarkdown(Db::get(), Options::alloc(), $cid);
+        $md = LlmsTxtGenerator::getCachedSingleMarkdown(Db::get(), Options::alloc(), $config, $cid);
         if ($md === null) {
             $this->emit(404, 'text/plain', 'Not Found');
 
@@ -83,7 +83,7 @@ final class PublicAction extends Widget implements ActionInterface
             'text/markdown',
             $md,
             [
-                'Cache-Control: public, max-age=0, must-revalidate',
+                'Cache-Control: public, max-age=3600',
                 'Vary: Accept',
                 'X-Robots-Tag: noindex, follow',
                 'X-Content-Type-Options: nosniff'

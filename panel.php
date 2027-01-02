@@ -118,7 +118,7 @@ include 'menu.php';
                     <div class="seokit-card-box">
                         <div class="seokit-health-header">
                             <div>
-                                <h3 style="margin:0;">全站 SEO 健康度体检（12 项可下钻巡检）</h3>
+                                <h3 style="margin:0;">全站 SEO 健康度体检（P0 → P1 → P2 分级门禁 · 18 项可下钻巡检）</h3>
                                 <span class="seokit-field-note">
                                     上次体检：<?php echo TextHelper::escHtml($lastScanLabel); ?>
                                     · <?php echo TextHelper::escHtml($cacheModeLabel); ?>（每批 300 篇游标低内存扫描）
@@ -144,25 +144,50 @@ include 'menu.php';
                                 检测到本站公开内容超过 <?php echo (int) HealthAuditService::COLD_START_DEFER_THRESHOLD; ?> 篇且暂无历史体检快照：为保证后台首屏秒开，已跳过同步全站正文扫描。请管理员点击右上角「立即生成全站体检快照」按每批 300 篇游标同步扫描并写入缓存。
                             </div>
                         <?php else: ?>
+                        <?php
+                        $tierCounts = is_array($overview['tierCounts'] ?? null)
+                            ? $overview['tierCounts']
+                            : ['P0' => 0, 'P1' => 0, 'P2' => 0];
+                        $p0Cnt = (int) ($tierCounts['P0'] ?? 0);
+                        $p1Cnt = (int) ($tierCounts['P1'] ?? 0);
+                        $p2Cnt = (int) ($tierCounts['P2'] ?? 0);
+                        ?>
+                        <div class="seokit-gate-bar">
+                            <span class="seokit-gate-pill <?php echo $p0Cnt > 0 ? 'is-alert' : 'is-ok'; ?>">P0 阻断门禁：<strong class="seokit-tabular"><?php echo $p0Cnt; ?></strong></span>
+                            <span class="seokit-gate-pill <?php echo $p1Cnt > 0 ? 'is-warn' : 'is-ok'; ?>">P1 架构质量：<strong class="seokit-tabular"><?php echo $p1Cnt; ?></strong></span>
+                            <span class="seokit-gate-pill">P2 Agentic 与体验增强：<strong class="seokit-tabular"><?php echo $p2Cnt; ?></strong></span>
+                        </div>
                         <div class="typecho-table-wrap">
                             <table class="typecho-list-table">
-                                <thead><tr><th>检测项</th><th>级别</th><th>影响数量</th><th>说明</th><th>操作</th></tr></thead>
+                                <thead><tr><th>检测项与证据来源</th><th>门禁 / 级别</th><th>影响数量</th><th>说明</th><th>操作</th></tr></thead>
                                 <tbody>
                                 <?php foreach ($overview['issues'] as $iss):
                                     $cnt = (int) $iss['count'];
                                     $sev = (string) $iss['severity'];
+                                    $tier = (string) ($iss['tier'] ?? 'P2');
+                                    $tierCls = strtolower($tier);
+                                    $evidence = (string) ($iss['evidence'] ?? 'heuristic');
+                                    $evLabel = $evidence === 'official' ? 'Google 官方规范' : '启发式建议';
                                     $sevText = $sev === 'high' ? '高' : ($sev === 'medium' ? '中' : '提示');
                                     if ($iss['key'] === 'broken_or_redirected_links') {
                                         $drillUrl = $panelBase . '&tab=links&filter=issues';
                                     } elseif ($iss['key'] === 'orphan_posts') {
                                         $drillUrl = $panelBase . '&tab=links&filter=orphans';
+                                    } elseif ($iss['key'] === 'thin_indexable_terms') {
+                                        $drillUrl = $panelBase . '&tab=terms&filter=thin';
                                     } else {
                                         $drillUrl = $panelBase . '&tab=bulk&issue=' . rawurlencode((string) $iss['key']);
                                     }
                                     ?>
                                     <tr>
-                                        <td><strong><?php echo TextHelper::escHtml((string) $iss['label']); ?></strong></td>
-                                        <td><span class="seokit-sev seokit-sev-<?php echo TextHelper::escHtml($sev); ?>"><?php echo TextHelper::escHtml($sevText); ?></span></td>
+                                        <td>
+                                            <strong><?php echo TextHelper::escHtml((string) $iss['label']); ?></strong>
+                                            <span class="seokit-ev-badge seokit-ev-<?php echo $evidence === 'official' ? 'official' : 'heuristic'; ?>"><?php echo TextHelper::escHtml($evLabel); ?></span>
+                                        </td>
+                                        <td>
+                                            <span class="seokit-tier-badge seokit-tier-<?php echo TextHelper::escHtml($tierCls); ?>"><?php echo TextHelper::escHtml($tier); ?></span>
+                                            <span class="seokit-sev seokit-sev-<?php echo TextHelper::escHtml($sev); ?>"><?php echo TextHelper::escHtml($sevText); ?></span>
+                                        </td>
                                         <td class="seokit-tabular"><strong><?php echo $cnt; ?></strong></td>
                                         <td><?php echo TextHelper::escHtml((string) $iss['desc']); ?></td>
                                         <td>
@@ -189,6 +214,19 @@ include 'menu.php';
                         $themeEscFiles = is_array($themeEsc['unescapedFiles'] ?? null)
                             ? $themeEsc['unescapedFiles']
                             : [];
+                        $themeTech = is_array($synergy['themeTechnicalSeo'] ?? null)
+                            ? $synergy['themeTechnicalSeo']
+                            : ['hasViewport' => true, 'staticRobotsFiles' => [], 'backButtonHijackFiles' => []];
+                        $techWarnings = [];
+                        if (empty($themeTech['hasViewport'])) {
+                            $techWarnings[] = '缺少 viewport';
+                        }
+                        if (!empty($themeTech['staticRobotsFiles']) && is_array($themeTech['staticRobotsFiles'])) {
+                            $techWarnings[] = '硬编码 robots（' . implode('、', array_map('strval', $themeTech['staticRobotsFiles'])) . '）';
+                        }
+                        if (!empty($themeTech['backButtonHijackFiles']) && is_array($themeTech['backButtonHijackFiles'])) {
+                            $techWarnings[] = '启发式检出可疑后退键劫持脚本（' . implode('、', array_map('strval', $themeTech['backButtonHijackFiles'])) . '）';
+                        }
                         ?>
                         <p>
                             当前主题：<strong><?php echo TextHelper::escHtml((string) $synergy['themeName']); ?></strong>
@@ -197,7 +235,10 @@ include 'menu.php';
                                 ? '✅ 未检出直接方法输出（6 个核心模板）'
                                 : '⚠️ 启发式检出 '
                                     . TextHelper::escHtml(implode('、', array_map('strval', $themeEscFiles)))
-                                    . ' 含 <code>-&gt;title()</code>/<code>-&gt;fields-&gt;*()</code> 调用，请确认外层已做转义'; ?>）
+                                    . ' 含 <code>-&gt;title()</code>/<code>-&gt;fields-&gt;*()</code> 调用，请确认外层已做转义'; ?>
+                            · 技术与反劫持：<?php echo $techWarnings === []
+                                ? '✅ Viewport 正常 · 未检出后退劫持脚本'
+                                : '⚠️ ' . TextHelper::escHtml(implode('；', $techWarnings)); ?>）
                             · 伪静态：<?php echo $synergy['rewriteOn'] ? '✅ 已开启' : '⚠️ 未开启'; ?>
                             · HTTPS：<?php echo $synergy['isHttps'] ? '✅ 已启用' : '⚠️ 未启用'; ?>
                         </p>
@@ -336,15 +377,35 @@ include 'menu.php';
                     </div>
 
                 <?php elseif ($activeTab === 'terms'): ?>
-                    <?php $termsCtx = WorkbenchContextBuilder::buildTermsTab($db, $query, $page, $pageSize); ?>
+                    <?php
+                    $rawTermFilter = $request->get('filter');
+                    $termFilter = is_string($rawTermFilter) && $rawTermFilter === 'thin' ? 'thin' : '';
+                    $termsCtx = WorkbenchContextBuilder::buildTermsTab(
+                        $db,
+                        $query,
+                        $page,
+                        $pageSize,
+                        $termFilter,
+                        $options
+                    );
+                    ?>
                     <div class="seokit-card-box">
                         <h3>分类与标签 SEO 元数据</h3>
+                        <?php if ($termFilter === 'thin'): ?>
+                            <div class="seokit-notice-banner" style="margin:0 0 12px;">
+                                当前体检下钻：<strong>空/薄分类或强制索引薄标签（文章数 ≤ 1 且允许索引）</strong>（共 <?php echo (int) $termsCtx['total']; ?> 项）。建议设为 <code>noindex</code> 或补充内容。
+                                <a class="btn btn-xs" style="margin-left:8px;" href="<?php echo TextHelper::escHtml($panelBase . '&tab=terms'); ?>">查看全部分类与标签</a>
+                            </div>
+                        <?php endif; ?>
                         <form method="get" action="<?php echo TextHelper::escHtml($adminBaseUrl . '/extending.php'); ?>" class="seokit-filter-bar">
                             <input type="hidden" name="panel" value="SEOKit/panel.php" />
                             <input type="hidden" name="tab" value="terms" />
+                            <?php if ($termFilter !== ''): ?>
+                                <input type="hidden" name="filter" value="<?php echo TextHelper::escHtml($termFilter); ?>" />
+                            <?php endif; ?>
                             <input type="text" name="q" class="seokit-input" value="<?php echo TextHelper::escHtml($query); ?>" placeholder="搜索分类/标签名称或别名…" />
                             <button type="submit" class="btn btn-s">筛选</button>
-                            <?php if ($query !== ''): ?>
+                            <?php if ($query !== '' || $termFilter !== ''): ?>
                                 <a class="btn btn-xs" href="<?php echo TextHelper::escHtml($panelBase . '&tab=terms'); ?>">重置</a>
                             <?php endif; ?>
                         </form>
@@ -379,7 +440,7 @@ include 'menu.php';
                             <p>暂无匹配的分类或标签。</p>
                         <?php endif; ?>
                         <ul class="typecho-pager">
-                            <?php (new Box($termsCtx['total'], $page, $pageSize, $panelBase . '&tab=terms&q=' . rawurlencode($query) . '&page={page}'))->render(); ?>
+                            <?php (new Box($termsCtx['total'], $page, $pageSize, $panelBase . '&tab=terms' . ($termFilter !== '' ? '&filter=' . rawurlencode($termFilter) : '') . '&q=' . rawurlencode($query) . '&page={page}'))->render(); ?>
                         </ul>
                     </div>
 
@@ -400,7 +461,7 @@ include 'menu.php';
                             <select name="issue" class="seokit-select">
                                 <option value="">全部公开内容</option>
                                 <?php foreach ($issueLabels as $ik => $il):
-                                    if ($ik === 'broken_or_redirected_links') {
+                                    if ($ik === 'broken_or_redirected_links' || $ik === 'thin_indexable_terms') {
                                         continue;
                                     }
                                     ?>
@@ -576,6 +637,9 @@ include 'menu.php';
                                 <input type="text" name="note" class="seokit-input" style="max-width:360px;" placeholder="备注（可选）" />
                                 <button type="submit" class="btn primary">保存规则</button>
                             </div>
+                            <p class="seokit-field-note" style="margin:8px 0 0;">
+                                提示：<code>prefix</code> 目录重定向会自动保留并拼接子路径（如 <code>/old/post-1</code> → <code>/new/post-1</code>）；Google 2026.11 指南提醒勿将大量无等价替代页的 404 盲目 301 至首页 <code>/</code>（易被判为 Soft 404），永久删除建议返回 <code>410 Gone</code>。
+                            </p>
                         </form>
                     </div>
 
@@ -708,6 +772,114 @@ include 'menu.php';
                     </div>
 
                     <?php if ($isAdmin): ?>
+                        <?php $sbIntel = is_array($toolsCtx['seoBeerIntel'] ?? null) ? $toolsCtx['seoBeerIntel'] : null; ?>
+                        <div class="seokit-card-box">
+                            <div class="seokit-label-row" style="margin-bottom:8px;">
+                                <h3 style="margin:0;">SEO.Beer 实时搜索算法与官方政策雷达（手动按需查询 · 零后台自动外联）</h3>
+                                <form method="post" action="<?php echo TextHelper::escHtml($security->getIndex('/action/seokit-admin?do=check_seobeer_intel')); ?>" style="display:inline;">
+                                    <button type="submit" class="btn btn-s primary">手动检查 SEO.Beer 最新动态</button>
+                                </form>
+                            </div>
+                            <p class="seokit-field-note" style="margin:0 0 10px;">
+                                严格遵循零后台自动联网原则：仅当管理员点击上方按钮时，通过 SSRF 防护客户端只读拉取 <code>seo.beer</code> 公开匿名 JSON 接口（算法更新、爬虫矩阵与官方文档变更），绝不上传任何站点数据。
+                            </p>
+                            <?php if ($sbIntel === null): ?>
+                                <p class="seokit-field-note">尚未保存本地情报快照，点击右上角按钮即可按需同步一次（本地缓存 7 天）。</p>
+                            <?php else:
+                                $sbFetched = (int) ($sbIntel['fetchedAt'] ?? 0);
+                                $sbAlerts = is_array($sbIntel['activeAlerts'] ?? null) ? $sbIntel['activeAlerts'] : [];
+                                $sbRecent = is_array($sbIntel['recentUpdates'] ?? null) ? $sbIntel['recentUpdates'] : [];
+                                $sbRules = is_array($sbIntel['newRules'] ?? null) ? $sbIntel['newRules'] : [];
+                                $sbCrawler = is_array($sbIntel['crawlerAudit'] ?? null)
+                                    ? $sbIntel['crawlerAudit']
+                                    : ['remoteCount' => 0, 'localSynced' => false, 'newRemoteTokens' => []];
+                                $sbNewTokens = is_array($sbCrawler['newRemoteTokens'] ?? null) ? $sbCrawler['newRemoteTokens'] : [];
+                                ?>
+                                <p style="margin:0 0 8px;font-size:12.5px;">
+                                    上次手动同步：<strong><?php echo $sbFetched > 0 ? gmdate('Y-m-d H:i', $sbFetched + (int) $options->timezone) : '未知'; ?></strong>
+                                    · 爬虫矩阵对齐：
+                                    <?php if (!empty($sbCrawler['localSynced'])): ?>
+                                        ✅ 本地内置三层爬虫矩阵已完全覆盖 SEO.Beer 最新库（<?php echo (int) ($sbCrawler['remoteCount'] ?? 0); ?> 个令牌）
+                                    <?php elseif ($sbNewTokens !== []): ?>
+                                        ⚠️ 远端新增 <?php echo count($sbNewTokens); ?> 个爬虫令牌：
+                                        <?php foreach ($sbNewTokens as $nt):
+                                            if (!is_array($nt)) {
+                                                continue;
+                                            }
+                                            ?>
+                                            <code><?php echo TextHelper::escHtml((string) ($nt['token'] ?? '')); ?></code>
+                                        <?php endforeach; ?>
+                                    <?php else: ?>
+                                        ℹ️ 暂未获取到远端爬虫列表
+                                    <?php endif; ?>
+                                </p>
+                                <?php if ($sbAlerts !== []): ?>
+                                    <div class="seokit-notice-banner" style="margin:0 0 10px;">
+                                        <strong>当前活跃 / 预告算法更新：</strong>
+                                        <ul class="seokit-intel-list">
+                                            <?php foreach ($sbAlerts as $al):
+                                                if (!is_array($al)) {
+                                                    continue;
+                                                }
+                                                $alUrl = (string) ($al['officialUrl'] ?? '');
+                                                ?>
+                                                <li>
+                                                    <span class="seokit-sev seokit-sev-high"><?php echo TextHelper::escHtml((string) ($al['status'] ?? '')); ?></span>
+                                                    <strong><?php echo TextHelper::escHtml((string) ($al['title'] ?? '')); ?></strong>
+                                                    <?php if ($alUrl !== '' && strpos(strtolower($alUrl), 'https://') === 0): ?>
+                                                        <a href="<?php echo TextHelper::escHtml($alUrl); ?>" target="_blank" rel="noopener noreferrer">官方状态 ↗</a>
+                                                    <?php endif; ?>
+                                                    <div class="seokit-field-note"><?php echo TextHelper::escHtml((string) ($al['summary'] ?? '')); ?></div>
+                                                </li>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if ($sbRules !== []): ?>
+                                    <div style="margin-bottom:10px;">
+                                        <strong style="font-size:12.5px;">最近官方政策新规（Top 5）：</strong>
+                                        <ul class="seokit-intel-list">
+                                            <?php foreach ($sbRules as $rl):
+                                                if (!is_array($rl)) {
+                                                    continue;
+                                                }
+                                                $rlUrl = (string) ($rl['targetUrl'] ?? '');
+                                                ?>
+                                                <li>
+                                                    <code><?php echo TextHelper::escHtml((string) ($rl['vendor'] ?? '')); ?></code>
+                                                    <strong><?php echo TextHelper::escHtml((string) ($rl['title'] ?? '')); ?></strong>
+                                                    <?php if ($rlUrl !== '' && strpos(strtolower($rlUrl), 'https://') === 0): ?>
+                                                        <a href="<?php echo TextHelper::escHtml($rlUrl); ?>" target="_blank" rel="noopener noreferrer">原文 ↗</a>
+                                                    <?php endif; ?>
+                                                </li>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                    </div>
+                                <?php endif; ?>
+                                <?php if ($sbRecent !== []): ?>
+                                    <div>
+                                        <strong style="font-size:12.5px;">近期算法更新台账（Top 5）：</strong>
+                                        <ul class="seokit-intel-list">
+                                            <?php foreach ($sbRecent as $ru):
+                                                if (!is_array($ru)) {
+                                                    continue;
+                                                }
+                                                $ruUrl = (string) ($ru['officialUrl'] ?? '');
+                                                ?>
+                                                <li>
+                                                    <code><?php echo TextHelper::escHtml((string) ($ru['status'] ?? '')); ?></code>
+                                                    <?php echo TextHelper::escHtml((string) ($ru['title'] ?? '')); ?>
+                                                    <?php if ($ruUrl !== '' && strpos(strtolower($ruUrl), 'https://') === 0): ?>
+                                                        <a href="<?php echo TextHelper::escHtml($ruUrl); ?>" target="_blank" rel="noopener noreferrer">链接 ↗</a>
+                                                    <?php endif; ?>
+                                                </li>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                    </div>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+
                         <div class="seokit-card-box">
                             <h3>最近一次操作撤销快照</h3>
                             <?php if ($snap !== null): ?>

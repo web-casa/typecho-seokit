@@ -21,18 +21,24 @@ final class WorkbenchContextBuilder
     public const VALID_TABS = ['overview', 'terms', 'bulk', 'links', 'redirects', 'tools'];
 
     public const ISSUE_LABELS = [
-        'kw_cannibalization' => '焦点关键词蚕食',
+        'canonical_noindex_conflict' => 'noindex 与异页 Canonical 冲突',
+        'schema_missing_required' => 'SoftwareApplication 缺少必填价格',
+        'nosnippet_on_public' => '公开可索引页面启用 nosnippet',
         'broken_or_redirected_links' => '死链或指向 301 的站内旧链',
-        'canonical_non_self' => '非自引用 Canonical',
-        'noindex_public' => '公开但设为 noindex',
+        'kw_cannibalization' => '焦点关键词蚕食',
         'duplicate_title' => '重复 SEO 标题',
         'duplicate_desc' => '重复 Meta 描述',
-        'missing_desc' => '缺少手写 Meta 描述',
-        'orphan_posts' => '零入链孤岛内容',
-        'missing_img_alt' => '图片缺少 Alt 文本',
+        'fake_freshness_year' => '动态年份模板疑似伪造新鲜度',
+        'outdated_year_or_stale' => '标题含往年年份且超一年未更新',
         'thin_content' => '薄内容风险（<150 字/词）',
-        'stale_cornerstone' => '基石长文超过 180 天未更新',
-        'outdated_year_or_stale' => '标题含过期年份且超一年未更新'
+        'thin_indexable_terms' => '空/薄分类或强制索引薄标签',
+        'canonical_non_self' => '非自引用 Canonical',
+        'noindex_public' => '公开但设为 noindex',
+        'orphan_posts' => '零入链孤岛内容',
+        'missing_desc' => '缺少手写 Meta 描述',
+        'missing_img_alt' => '图片缺少 Alt 文本',
+        'img_cls_or_lcp_risk' => '图片缺宽高或首图 lazy-load',
+        'stale_cornerstone' => '基石长文超过 180 天未更新'
     ];
 
     /**
@@ -96,6 +102,7 @@ final class WorkbenchContextBuilder
         $overview = HealthAuditService::computeOverview($db, $options, null, false, true);
         $synergy = SynergyDetector::inspect($config, $options);
         $synergy['themeEscaping'] = SynergyDetector::inspectThemeEscaping($options);
+        $synergy['themeTechnicalSeo'] = SynergyDetector::inspectThemeTechnicalSeo($options);
         $healthBucket = $overview['deferred']
             ? 'warn'
             : ($overview['healthScore'] >= 80 ? 'good' : ($overview['healthScore'] >= 55 ? 'warn' : 'bad'));
@@ -128,12 +135,72 @@ final class WorkbenchContextBuilder
 
     /**
      * @return array{
+     *   filter: string,
      *   total: int,
      *   items: array<int, array{term: array<string, mixed>, meta: array<string, mixed>}>
      * }
      */
-    public static function buildTermsTab(Db $db, string $query, int $page, int $pageSize): array
-    {
+    public static function buildTermsTab(
+        Db $db,
+        string $query,
+        int $page,
+        int $pageSize,
+        string $filter = '',
+        ?Options $options = null
+    ): array {
+        $filter = $filter === 'thin' ? 'thin' : '';
+        if ($filter === 'thin') {
+            $opts = $options ?? Options::alloc();
+            $cfg = ConfigManager::load($opts);
+            $noindexTagsDefault = (int) ($cfg['noindexTags'] ?? 1) === 1;
+            $listSelect = $db
+                ->select('mid', 'name', 'slug', 'type', 'count')
+                ->from('table.metas')
+                ->where('type IN ?', ['category', 'tag'])
+                ->where('count <= ?', 1);
+            if ($query !== '') {
+                $like = '%' . $query . '%';
+                $listSelect->where('(name LIKE ? OR slug LIKE ?)', $like, $like);
+            }
+            $allThinCandidates = $db->fetchAll($listSelect->order('type', Db::SORT_ASC)->order('mid', Db::SORT_ASC));
+            $catIds = [];
+            $tagIds = [];
+            foreach ($allThinCandidates as $cand) {
+                if (!is_array($cand) || !isset($cand['mid'], $cand['type'])) {
+                    continue;
+                }
+                if ((string) $cand['type'] === 'category') {
+                    $catIds[] = (int) $cand['mid'];
+                } else {
+                    $tagIds[] = (int) $cand['mid'];
+                }
+            }
+            $catMetas = MetaRepository::findManyByIds($db, 'category', $catIds);
+            $tagMetas = MetaRepository::findManyByIds($db, 'tag', $tagIds);
+            $matched = [];
+            foreach ($allThinCandidates as $term) {
+                if (!is_array($term) || !isset($term['mid'], $term['type'])) {
+                    continue;
+                }
+                $mid = (int) $term['mid'];
+                $tType = (string) $term['type'];
+                $tMeta = (
+                    $tType === 'category' ? $catMetas[$mid] ?? null : $tagMetas[$mid] ?? null
+                ) ?? MetaRepository::emptyMeta($tType, $mid);
+                $tNoindex = (int) ($tMeta['robots_noindex'] ?? 0);
+                $isIndexed = $tType === 'category'
+                    ? $tNoindex !== 1
+                    : $tNoindex === 2 || $tNoindex === 0 && !$noindexTagsDefault;
+                if ($isIndexed) {
+                    $matched[] = ['term' => $term, 'meta' => $tMeta];
+                }
+            }
+            $total = count($matched);
+            $slice = array_slice($matched, (max(1, $page) - 1) * max(1, $pageSize), max(1, $pageSize));
+
+            return ['filter' => $filter, 'total' => $total, 'items' => $slice];
+        }
+
         $cntSelect = $db->select(['COUNT(*)' => 'cnt'])->from('table.metas')->where('type IN ?', ['category', 'tag']);
         $listSelect = $db
             ->select('mid', 'name', 'slug', 'type', 'count')
@@ -163,7 +230,7 @@ final class WorkbenchContextBuilder
             ];
         }
 
-        return ['total' => $total, 'items' => $items];
+        return ['filter' => $filter, 'total' => $total, 'items' => $items];
     }
 
     /**
@@ -283,8 +350,64 @@ final class WorkbenchContextBuilder
             $cntQ->where('m.is_cornerstone = ?', 1);
             $dataQ->where('m.is_cornerstone = ?', 1);
         } else {
-            $cntQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
-            $dataQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
+            // Match HealthAuditService orphan_posts口径: only indexable public content.
+            $ov = HealthAuditService::computeOverview($db, $options, $now, false, true);
+            $orphanCids = $ov['deferred'] ? [] : $ov['issueCids']['orphan_posts'] ?? [];
+            if (!$ov['deferred'] && $orphanCids === []) {
+                return ['filter' => $filter, 'total' => 0, 'issueRows' => [], 'linkRows' => []];
+            }
+            if ($orphanCids !== []) {
+                $allMatched = [];
+                foreach (array_chunk($orphanCids, 500) as $chunk) {
+                    $chunkQ = $db
+                        ->select(
+                            'c.cid',
+                            'c.title',
+                            'c.type',
+                            'm.seo_score',
+                            'm.readability_score',
+                            'm.incoming_links',
+                            'm.outgoing_links',
+                            'm.is_cornerstone'
+                        )
+                        ->from('table.contents AS c')
+                        ->join(
+                            'table.' . DatabaseMigrator::TABLE_META . ' AS m',
+                            'm.object_id = c.cid AND m.object_type = c.type',
+                            Db::LEFT_JOIN
+                        )
+                        ->where('c.type IN ?', ['post', 'page'])
+                        ->where('c.status = ?', 'publish')
+                        ->where('c.created <= ?', $now)
+                        ->where("(c.password IS NULL OR c.password = '')")
+                        ->where('c.cid IN ?', $chunk);
+                    if ($query !== '') {
+                        $like = '%' . $query . '%';
+                        $chunkQ->where('(c.title LIKE ? OR c.slug LIKE ?)', $like, $like);
+                    }
+                    $rows = $db->fetchAll($chunkQ);
+                    foreach ($rows as $r) {
+                        if (is_array($r)) {
+                            $allMatched[] = $r;
+                        }
+                    }
+                }
+                usort($allMatched, static function (array $a, array $b): int {
+                    return (int) ($b['cid'] ?? 0) <=> (int) ($a['cid'] ?? 0);
+                });
+                $total = count($allMatched);
+                $linkRows = array_slice($allMatched, (max(1, $page) - 1) * max(1, $pageSize), max(1, $pageSize));
+
+                return [
+                    'filter' => $filter,
+                    'total' => $total,
+                    'issueRows' => [],
+                    'linkRows' => $linkRows
+                ];
+            } else {
+                $cntQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
+                $dataQ->where('(m.incoming_links IS NULL OR m.incoming_links = 0)');
+            }
         }
         if ($query !== '') {
             $like = '%' . $query . '%';
@@ -374,7 +497,8 @@ final class WorkbenchContextBuilder
      *   snap: array{ts: int, reason: string, count: int, hasRedirects: bool}|null,
      *   cacheStatus: array{version: int, files: int, backend: string},
      *   ckStatus: array{installed: bool, active: bool, available: bool, driver: string},
-     *   diagLogs: array<int, array{ts: int, op: string, cid: int, msg: string}>
+     *   diagLogs: array<int, array{ts: int, op: string, cid: int, msg: string}>,
+     *   seoBeerIntel: array<string, mixed>|null
      * }
      */
     public static function buildToolsTab(): array
@@ -383,7 +507,8 @@ final class WorkbenchContextBuilder
             'snap' => BackupRestoreService::getUndoSnapshotInfo(),
             'cacheStatus' => PublicCache::getStatus(),
             'ckStatus' => EcosystemBridge::cacheKitStatus(),
-            'diagLogs' => DiagnosticLogger::all()
+            'diagLogs' => DiagnosticLogger::all(),
+            'seoBeerIntel' => SeoBeerClient::getCachedIntel()
         ];
     }
 }

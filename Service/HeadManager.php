@@ -33,6 +33,9 @@ final class HeadManager
     /** @var string */
     private static string $pendingHeadBlock = '';
 
+    /** @var array<string, array{title: string, block: string, breadcrumbs: array<int, array{name: string, url: string}>}> */
+    private static array $payloadCache = [];
+
     /**
      * Hook: Widget\Archive::headerOptions (compatible with both 1.2.1 magic call & 1.3.0 filter())
      *
@@ -119,6 +122,7 @@ final class HeadManager
         self::$ownBufferLevel = null;
         self::$pendingTitle = '';
         self::$pendingHeadBlock = '';
+        self::$payloadCache = [];
 
         if (PHP_SAPI === 'cli' || !$archive instanceof Archive) {
             return;
@@ -133,6 +137,51 @@ final class HeadManager
 
         $options = Options::alloc();
         $config = ConfigManager::load($options);
+        $negotiateMd =
+            (int) ($config['enableMarkdownDelivery'] ?? 0) === 1
+            && (int) ($config['enableMarkdownNegotiation'] ?? 0) === 1;
+        if ($negotiateMd && ($archive->is('post') || $archive->is('page'))) {
+            if (!headers_sent()) {
+                header('Vary: Accept', false);
+            }
+            $accept = isset($_SERVER['HTTP_ACCEPT']) ? (string) $_SERVER['HTTP_ACCEPT'] : '';
+            if (self::wantsNegotiatedMarkdown($accept)) {
+                try {
+                    $mdResp = self::buildNegotiatedMarkdownResponse($archive, $options, Db::get());
+                    if ($mdResp !== null) {
+                        $body = $mdResp['body'];
+                        $etag = PublicCache::computeEtag($body);
+                        $ifNoneMatch = isset($_SERVER['HTTP_IF_NONE_MATCH'])
+                            ? (string) $_SERVER['HTTP_IF_NONE_MATCH']
+                            : '';
+                        while (($lvl = ob_get_level()) > 0 && @ob_end_clean() && ob_get_level() < $lvl) {
+                            // Drain output buffers before emitting negotiated Markdown response.
+                        }
+                        if (!headers_sent()) {
+                            header('ETag: ' . $etag, true);
+                            foreach ($mdResp['headers'] as $h) {
+                                header($h, true);
+                            }
+                            if ($ifNoneMatch !== '' && PublicCache::matchesIfNoneMatch($etag, $ifNoneMatch)) {
+                                header('HTTP/1.1 304 Not Modified', true, 304);
+                                header('Status: 304 Not Modified', true, 304);
+                                http_response_code(304);
+                                exit;
+                            }
+                            header('Content-Type: text/markdown; charset=UTF-8', true);
+                            http_response_code(200);
+                        }
+                        if ($method !== 'HEAD') {
+                            echo $body;
+                        }
+                        exit;
+                    }
+                } catch (Throwable $e) {
+                    // Fail open to normal HTML rendering.
+                }
+            }
+        }
+
         if ((string) $config['headMode'] !== 'smart') {
             return;
         }
@@ -213,6 +262,94 @@ final class HeadManager
     }
 
     /**
+     * Strictly detect explicit Accept: text/markdown preference (RFC 9110 q-values).
+     * Never matches wildcard types such as *\/* or text\/*.
+     */
+    public static function wantsNegotiatedMarkdown(string $acceptHeader): bool
+    {
+        if (TextHelper::trim($acceptHeader) === '') {
+            return false;
+        }
+        $mdQ = 0.0;
+        $hasMd = false;
+        $htmlQ = 0.0;
+        foreach (explode(',', $acceptHeader) as $part) {
+            $segs = array_map([TextHelper::class, 'trim'], explode(';', TextHelper::trim($part)));
+            if ($segs === [] || $segs[0] === '') {
+                continue;
+            }
+            $type = strtolower($segs[0]);
+            $q = 1.0;
+            for ($i = 1, $len = count($segs); $i < $len; $i++) {
+                if (preg_match('/^q\s*=\s*([0-9]+(?:\.[0-9]+)?)$/i', $segs[$i], $qm) === 1) {
+                    $q = max(0.0, min(1.0, (float) $qm[1]));
+                    break;
+                }
+            }
+            if ($type === 'text/markdown' || $type === 'text/x-markdown') {
+                $hasMd = true;
+                if ($q > $mdQ) {
+                    $mdQ = $q;
+                }
+            } elseif ($type === 'text/html' || $type === 'application/xhtml+xml') {
+                if ($q > $htmlQ) {
+                    $htmlQ = $q;
+                }
+            }
+        }
+
+        return $hasMd && $mdQ > 0.0 && $mdQ >= $htmlQ;
+    }
+
+    /**
+     * Build negotiated Markdown response payload for single eligible post/page requests.
+     *
+     * @return array{body: string, headers: array<int, string>}|null
+     */
+    public static function buildNegotiatedMarkdownResponse(
+        Archive $archive,
+        ?Options $options = null,
+        ?Db $db = null
+    ): ?array {
+        $options = $options ?? Options::alloc();
+        $db = $db ?? Db::get();
+        $config = ConfigManager::load($options);
+        if (
+            (int) ($config['enableMarkdownDelivery'] ?? 0) !== 1
+            || (int) ($config['enableMarkdownNegotiation'] ?? 0) !== 1
+        ) {
+            return null;
+        }
+        $archiveType = self::detectArchiveType($archive);
+        if ($archiveType !== 'post' && $archiveType !== 'page') {
+            return null;
+        }
+        $cid = isset($archive->cid) ? (int) $archive->cid : 0;
+        if ($cid <= 0) {
+            return null;
+        }
+        $md = LlmsTxtGenerator::getCachedSingleMarkdown($db, $options, $config, $cid);
+        if ($md === null || $md === '') {
+            return null;
+        }
+        $headers = [
+            'Cache-Control: public, max-age=3600',
+            'Vary: Accept',
+            'X-Robots-Tag: noindex, follow',
+            'X-Content-Type-Options: nosniff'
+        ];
+        $resolver = new TrustedUrlResolver($db, $options);
+        $rawPerm = $archive->permalink;
+        $canon = is_string($rawPerm) && $rawPerm !== '' ? $resolver->rebaseToTrustedOrigin($rawPerm) ?? '' : '';
+        if ($canon !== '') {
+            $safeCanon = str_replace(["\r", "\n", '<', '>', '"'], '', $canon);
+            $headers[] = 'Link: <' . $safeCanon . '>; rel="canonical"';
+        }
+
+        return ['body' => $md, 'headers' => $headers];
+    }
+
+    /**
      * Build complete SEO head payload (computed title + wrapped HTML meta/OG/JSON-LD block) for an Archive widget.
      *
      * @return array{title: string, block: string, breadcrumbs: array<int, array{name: string, url: string}>}
@@ -221,17 +358,35 @@ final class HeadManager
     {
         $options = $options ?? Options::alloc();
         $db = $db ?? Db::get();
+        $archiveType = self::detectArchiveType($archive);
+        $currentPage = max(1, $archive->getCurrentPage());
+        $cacheCid = isset($archive->cid) ? (int) $archive->cid : 0;
         $config = ConfigManager::load($options);
         $urlResolver = new TrustedUrlResolver($db, $options);
         $siteUrl = $urlResolver->siteUrl() ?? '';
+        $isHiddenFlag = (bool) $archive->hidden || isset($archive->password) && (string) $archive->password !== '';
+        $cacheKey =
+            $archiveType
+            . ':'
+            . $cacheCid
+            . ':'
+            . self::safeArchiveSlug($archive)
+            . ':'
+            . $currentPage
+            . ':'
+            . ($isHiddenFlag ? '1' : '0')
+            . ':'
+            . md5($siteUrl . '|' . (string) json_encode(ConfigManager::exportSafe($config)));
+        if (PHP_SAPI !== 'cli' && isset(self::$payloadCache[$cacheKey])) {
+            return self::$payloadCache[$cacheKey];
+        }
         $siteName = is_string($options->title) ? TextHelper::trim($options->title) : '';
         $siteDesc = is_string($options->description) ? TextHelper::trim($options->description) : '';
         $siteOffset = (int) $options->timezone;
         $sep = (string) $config['titleSeparator'];
 
-        $archiveType = self::detectArchiveType($archive);
-        $currentPage = max(1, $archive->getCurrentPage());
         $objectId = 0;
+        $termRow = null;
         $meta = MetaRepository::emptyMeta($archiveType === 'page' ? 'page' : 'post', 0);
         $fields = [];
         $rawContent = '';
@@ -387,10 +542,73 @@ final class HeadManager
             $isPasswordProtected
         );
 
-        // Canonical URL (strictly derived from trusted siteUrl)
+        // Canonical URL (strictly derived from trusted siteUrl).
+        // Suppress conflicting non-self <link rel="canonical"> when page is noindex,
+        // while preserving $pageUrl as the true self URL for og:url and Schema.org @id.
         $canonicalUrl = '';
+        $pageUrl = '';
+        $isNoindex = strpos($robots, 'noindex') !== false;
         if ($archiveType !== '404' && $archiveType !== 'search' && $siteUrl !== '') {
-            $canonicalUrl = self::resolveCanonical($archive, $archiveType, $meta, $fields, $urlResolver, $objectId);
+            $candidateCanonical = self::resolveCanonical(
+                $archive,
+                $archiveType,
+                $meta,
+                $fields,
+                $urlResolver,
+                $objectId
+            );
+            $pageUrl = $candidateCanonical;
+            if ($isNoindex && ($archiveType === 'post' || $archiveType === 'page') && $objectId > 0) {
+                $selfCheckRow = $db->fetchRow(
+                    $db
+                        ->select('cid', 'slug', 'created', 'type')
+                        ->from('table.contents')
+                        ->where('cid = ?', $objectId)
+                        ->limit(1)
+                );
+                $catMidsForCanon = [];
+                if ($archiveType === 'post' && is_array($archive->categories)) {
+                    foreach ($archive->categories as $cItem) {
+                        if (is_array($cItem) && isset($cItem['mid'])) {
+                            $catMidsForCanon[] = (int) $cItem['mid'];
+                        }
+                    }
+                }
+                $selfCanonUrl = is_array($selfCheckRow)
+                    ? $urlResolver->contentUrl($selfCheckRow, $catMidsForCanon) ?? ''
+                    : '';
+                if (
+                    $candidateCanonical !== ''
+                    && $selfCanonUrl !== ''
+                    && !$urlResolver->isSameCanonicalTarget($candidateCanonical, $selfCanonUrl)
+                ) {
+                    $canonicalUrl = '';
+                    $pageUrl = $selfCanonUrl;
+                    $lastIdx = count($breadcrumbs) - 1;
+                    $breadcrumbs[$lastIdx] = [
+                        'name' => $breadcrumbs[$lastIdx]['name'],
+                        'url' => $selfCanonUrl
+                    ];
+                } else {
+                    $canonicalUrl = $candidateCanonical;
+                }
+            } elseif ($isNoindex && ($archiveType === 'category' || $archiveType === 'tag') && is_array($termRow)) {
+                $selfTermCanon = $currentPage > 1
+                    ? $urlResolver->archivePaginatedUrl($archive, $archiveType, $currentPage) ?? ''
+                    : $urlResolver->termUrl($termRow) ?? '';
+                if (
+                    $candidateCanonical !== ''
+                    && $selfTermCanon !== ''
+                    && !$urlResolver->isSameCanonicalTarget($candidateCanonical, $selfTermCanon)
+                ) {
+                    $canonicalUrl = '';
+                    $pageUrl = $selfTermCanon;
+                } else {
+                    $canonicalUrl = $candidateCanonical;
+                }
+            } else {
+                $canonicalUrl = $candidateCanonical;
+            }
         }
 
         $tags = [];
@@ -482,7 +700,7 @@ final class HeadManager
                 'og_desc' => TextHelper::trim((string) $meta['og_desc']) !== ''
                     ? (string) $meta['og_desc']
                     : $finalDesc,
-                'url' => $canonicalUrl !== '' ? $canonicalUrl : ($siteUrl !== '' ? $siteUrl . '/' : ''),
+                'url' => $pageUrl !== '' ? $pageUrl : ($siteUrl !== '' ? $siteUrl . '/' : ''),
                 'site_name' => $siteName,
                 'og_image' => $coverImage,
                 'twitter_card' => (string) $meta['twitter_card'],
@@ -512,7 +730,7 @@ final class HeadManager
 
             $graph = SchemaGraphBuilder::buildGraph([
                 'site_url' => $siteUrl,
-                'page_url' => $canonicalUrl !== '' ? $canonicalUrl : $siteUrl . '/',
+                'page_url' => $pageUrl !== '' ? $pageUrl : $siteUrl . '/',
                 'site_name' => $siteName,
                 'site_desc' => $siteDesc,
                 'entity_type' => (string) $config['siteEntityType'],
@@ -549,11 +767,16 @@ final class HeadManager
 
         $block = HeadRewriter::MARKER_START . "\n" . implode("\n", $tags) . "\n" . HeadRewriter::MARKER_END;
 
-        return [
+        $result = [
             'title' => $finalTitle,
             'block' => $block,
             'breadcrumbs' => $breadcrumbs
         ];
+        if (PHP_SAPI !== 'cli' && count(self::$payloadCache) < 16) {
+            self::$payloadCache[$cacheKey] = $result;
+        }
+
+        return $result;
     }
 
     /**

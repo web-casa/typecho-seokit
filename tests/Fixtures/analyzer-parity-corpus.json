@@ -193,5 +193,33 @@
       "sep": "-",
       "current_year": "2027"
     }
+  },
+  {
+    "name": "cjk_focus_kw_with_english_hyphen_slug_and_natural_long_density",
+    "input": {
+      "title": "Typecho 缓存优化完整实战",
+      "seo_title": "Typecho 缓存优化完整实战",
+      "seo_desc": "通过多级缓存架构与性能基准实测降低数据库负载。",
+      "slug": "typecho-cache-optimization-guide",
+      "text": "<!--markdown-->Typecho 缓存优化的核心在于分层减轻数据库与渲染压力。下文介绍多级部署思路与实测方法。\n\n## 对象缓存层\n\n启用独立内存引擎后，热点选项与元数据不再反复查询磁盘。这一思路在高并发读写下效果尤为明显。此外，合理的失效策略能够防止脏数据滞留。值得注意的是，所有缓存键均应带有版本前缀，以便升级时安全切换。\n\n因此，我们在实际部署中推荐结合压力测试工具持续观测命中率与延迟分布。在长篇技术文档中，核心主题词不需要高频堆砌，自然出现的专业表达即可帮助搜索引擎理解上下文。下面再补充一段较长的架构背景说明以达到长文篇幅要求。现代内容管理系统面临着来自传统搜索引擎爬虫、实时用户访问以及各类自动化代理的混合流量压力。仅依靠单层静态文件往往难以兼顾登录态交互、评论提交、后台预览以及即时发布可见性。通过引入对象存储与边缘缓存协同，可以在保证数据一致性的同时显著降低源站内存消耗。例如，在文章发布或修改时主动触发精准标签清理，既避免全站雪崩又能确保读者立即看到最新版本。最后，再回扣一次 Typecho 缓存优化的整体目标：用清晰可维护的工程手段换取稳定的页面响应体验。\n\n| 层级 | 延迟 | 复杂度 |\n| --- | --- | --- |\n| 源站直出 | 18ms | 低 |\n| 对象缓存 | 6ms | 中 |",
+      "focus_kw": "缓存优化",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
+  },
+  {
+    "name": "underscore_slug_warns_google_2026_url_guide",
+    "input": {
+      "title": "URL 结构规范说明",
+      "seo_title": "URL 结构规范说明",
+      "seo_desc": "验证含下划线的别名在双端均触发连字符建议。",
+      "slug": "bad_underscore_slug",
+      "text": "<!--markdown-->URL 结构规范推荐使用连字符而非下划线分隔单词，以提升可读性与分词准确性。",
+      "focus_kw": "URL 结构",
+      "is_cornerstone": 0,
+      "site_url": "https://example.com",
+      "kw_conflicts": 0
+    }
   }
 ]

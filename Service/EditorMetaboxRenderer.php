@@ -485,7 +485,7 @@ final class EditorMetaboxRenderer
                             <label><input type="hidden" name="seokit[robots_nosnippet]" value="0" /><input type="checkbox" name="seokit[robots_nosnippet]" value="1"<?php echo
                                 (int) ($meta['robots_nosnippet'] ?? 0) === 1
                                     ? ' checked'
-                                    : ''; ?> /> nosnippet（不展示摘要片段）</label>
+                                    : ''; ?> /> nosnippet（不展示摘要片段；Google 官方规定勾选后将同时失去 AI Overviews / AI Mode 引用资格）</label>
                         </div>
                         <div class="seokit-field-grid">
                             <div class="seokit-field">

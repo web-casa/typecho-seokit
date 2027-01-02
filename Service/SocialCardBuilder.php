@@ -115,7 +115,11 @@ final class SocialCardBuilder
             $tags[] = '<meta property="og:locale" content="' . TextHelper::escHtml($locale) . '" />';
         }
         if ($image !== '') {
+            $imageAlt = TextHelper::trim((string) ($ctx['og_image_alt'] ?? $title));
             $tags[] = '<meta property="og:image" content="' . TextHelper::escHtml($image) . '" />';
+            if ($imageAlt !== '') {
+                $tags[] = '<meta property="og:image:alt" content="' . TextHelper::escHtml($imageAlt) . '" />';
+            }
         }
         if ($type === 'article') {
             if ($published !== '') {
@@ -141,7 +145,11 @@ final class SocialCardBuilder
             $tags[] = '<meta name="twitter:description" content="' . TextHelper::escHtml($desc) . '" />';
         }
         if ($image !== '') {
+            $imageAlt = TextHelper::trim((string) ($ctx['og_image_alt'] ?? $title));
             $tags[] = '<meta name="twitter:image" content="' . TextHelper::escHtml($image) . '" />';
+            if ($imageAlt !== '') {
+                $tags[] = '<meta name="twitter:image:alt" content="' . TextHelper::escHtml($imageAlt) . '" />';
+            }
         }
 
         return $tags;
