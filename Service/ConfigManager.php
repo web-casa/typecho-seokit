@@ -479,9 +479,7 @@ final class ConfigManager
         );
         if (is_array($row)) {
             $q = $db->update('table.options');
-            $q
-                ->expression('value', $q->quoteValue($encoded), false)
-                ->where('name = ? AND user = ?', $name, 0);
+            $q->expression('value', $q->quoteValue($encoded), false)->where('name = ? AND user = ?', $name, 0);
             $db->query($q);
         } else {
             $q = $db->insert('table.options');
