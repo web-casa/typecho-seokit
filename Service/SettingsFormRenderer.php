@@ -676,8 +676,11 @@ final class SettingsFormRenderer
                 'robotsAiSearchPolicy',
                 ['allow' => '允许（推荐，保障 AI 搜索引用）', 'disallow' => '禁止'],
                 (string) $config['robotsAiSearchPolicy'],
-                'AI 搜索引用爬虫策略',
-                self::fieldIntro('控制 OAI-SearchBot、Claude-SearchBot、PerplexityBot。', '与模型训练爬虫独立配置。')
+                'Tier 1：AI 搜索引用爬虫策略',
+                self::fieldIntro(
+                    '控制 OAI-SearchBot、Claude-SearchBot、PerplexityBot、Amazonbot、Amzn-SearchBot（允许时遵循 RFC 9309 重复后台与 /action/ 屏蔽）。',
+                    '与模型训练爬虫独立配置；禁止时同时拦截 Tier 3 用户触发爬虫（ChatGPT-User / Claude-User / Perplexity-User / Amzn-User）。'
+                )
             )
         );
         self::addAdvInput(
@@ -686,8 +689,24 @@ final class SettingsFormRenderer
                 'robotsAiTrainPolicy',
                 ['allow' => '允许', 'disallow' => '禁止（不影响搜索收录）'],
                 (string) $config['robotsAiTrainPolicy'],
-                'AI 模型训练爬虫策略',
-                self::fieldIntro('控制 GPTBot、ClaudeBot、Google-Extended、Bytespider、CCBot、Applebot-Extended。', '')
+                'Tier 2：AI 模型训练爬虫策略',
+                self::fieldIntro(
+                    '控制 GPTBot、ClaudeBot、Google-Extended、GoogleOther、Applebot-Extended、Meta-ExternalAgent、Bytespider、CCBot。',
+                    '注意：Google-Extended / Applebot-Extended 仅为 robots.txt 声明令牌（无独立 HTTP UA，勿写入 WAF UA 规则，且不影响 Google AI Overviews / AI Mode）。'
+                )
+            )
+        );
+        self::addAdvInput(
+            $form,
+            new Radio(
+                'robotsContentSignal',
+                ['0' => '关闭（默认）', '1' => '启用（按组重复输出 Content-Signal）'],
+                (string) $config['robotsContentSignal'],
+                'robots.txt Content-Signal 声明（可选）',
+                self::fieldIntro(
+                    '按 RFC 9309 在 * 与每个具名爬虫组内重复输出 Content-Signal: search=yes, ai-input=..., ai-train=...。',
+                    '声明为 Cloudflare / IETF AIPREF 草案偏好信号，无 Google 搜索排名影响。'
+                )
             )
         );
         self::addAdvInput(

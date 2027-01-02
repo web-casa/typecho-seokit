@@ -11,7 +11,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 /**
  * Connected Schema.org JSON-LD @graph builder following active rich-result types:
  * Organization/Person <-> WebSite <-> WebPage <-> Article/BlogPosting/... <-> BreadcrumbList.
- * Excludes retired types (HowTo, SpecialAnnouncement, CourseInfo, etc.).
+ * Excludes retired or unsupported bare types (HowTo, SpecialAnnouncement, CourseInfo, bare QAPage).
  */
 final class SchemaGraphBuilder
 {
@@ -21,7 +21,6 @@ final class SchemaGraphBuilder
         'Article' => 'Article（通用文章）',
         'TechArticle' => 'TechArticle（技术教程/文档）',
         'NewsArticle' => 'NewsArticle（新闻资讯）',
-        'QAPage' => 'QAPage（真实问答页面）',
         'SoftwareApplication' => 'SoftwareApplication（软件/应用介绍）',
         'none' => '不输出正文 Schema'
     ];
@@ -35,6 +34,67 @@ final class SchemaGraphBuilder
         'CollectionPage' => 'CollectionPage（聚合目录页）',
         'none' => '不输出页面 Schema'
     ];
+
+    public const APP_CATEGORIES = [
+        'UtilitiesApplication' => 'UtilitiesApplication（实用工具）',
+        'DeveloperApplication' => 'DeveloperApplication（开发工具）',
+        'WebApplication' => 'WebApplication（Web 应用）',
+        'BusinessApplication' => 'BusinessApplication（商业/效率）',
+        'MobileApplication' => 'MobileApplication（移动应用）',
+        'GameApplication' => 'GameApplication（游戏）'
+    ];
+
+    public const APP_CURRENCIES = ['CNY', 'USD', 'EUR', 'JPY', 'HKD', 'GBP'];
+
+    /**
+     * Decode and validate software structured-data JSON payload.
+     *
+     * @param mixed $raw
+     * @return array<string, string>
+     */
+    public static function normalizeSchemaData($raw): array
+    {
+        if (is_string($raw)) {
+            $trimmed = TextHelper::trim($raw);
+            if ($trimmed === '') {
+                return [];
+            }
+            $decoded = json_decode($trimmed, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $category = TextHelper::trim((string) ($raw['app_category'] ?? ''));
+        if ($category !== '' && !array_key_exists($category, self::APP_CATEGORIES)) {
+            $category = 'UtilitiesApplication';
+        }
+        $os = TextHelper::substr(
+            TextHelper::collapseWhitespace(strip_tags(TextHelper::cleanUtf8((string) ($raw['app_os'] ?? '')))),
+            0,
+            120
+        );
+        $price = TextHelper::trim((string) ($raw['app_price'] ?? ''));
+        if ($price !== '' && preg_match('/^\d{1,9}(?:\.\d{1,2})?$/', $price) !== 1) {
+            $price = '';
+        }
+        $currency = strtoupper(TextHelper::trim((string) ($raw['app_currency'] ?? '')));
+        if ($currency !== '' && !in_array($currency, self::APP_CURRENCIES, true)) {
+            $currency = 'CNY';
+        }
+
+        if ($os === '' && $price === '') {
+            return [];
+        }
+
+        return [
+            'app_category' => $category !== '' ? $category : 'UtilitiesApplication',
+            'app_os' => $os,
+            'app_price' => $price,
+            'app_currency' => $currency !== '' ? $currency : 'CNY'
+        ];
+    }
 
     /**
      * @param array<string, mixed> $ctx
@@ -158,7 +218,7 @@ final class SchemaGraphBuilder
             }
         }
 
-        // 4. WebPage / CollectionPage / SearchResultsPage
+        // 4. WebPage / CollectionPage / SearchResultsPage / ProfilePage
         $archiveType = (string) ($ctx['archive_type'] ?? 'index');
         $customSchema = TextHelper::trim((string) ($ctx['schema_type'] ?? ''));
         if ($customSchema === 'none') {
@@ -166,6 +226,10 @@ final class SchemaGraphBuilder
                 '@context' => 'https://schema.org',
                 '@graph' => $graph
             ];
+        }
+        // Gracefully downgrade legacy bare QAPage selections to Article (avoids missing mainEntity errors).
+        if ($archiveType === 'post' && $customSchema === 'QAPage') {
+            $customSchema = 'Article';
         }
 
         $pageType = 'WebPage';
@@ -185,8 +249,6 @@ final class SchemaGraphBuilder
             && $customSchema !== 'none'
         ) {
             $pageType = $customSchema;
-        } elseif ($archiveType === 'post' && $customSchema === 'QAPage') {
-            $pageType = 'QAPage';
         }
 
         $pageTitle = TextHelper::trim((string) ($ctx['title'] ?? $siteName));
@@ -203,6 +265,9 @@ final class SchemaGraphBuilder
             'isPartOf' => ['@id' => $websiteId],
             'inLanguage' => $inLanguage
         ];
+        if ($pageType === 'ProfilePage') {
+            $webPage['mainEntity'] = ['@id' => $entityId];
+        }
         if ($pageDesc !== '') {
             $webPage['description'] = $pageDesc;
         }
@@ -230,7 +295,7 @@ final class SchemaGraphBuilder
         $graph[] = $webPage;
 
         // 5. Article / BlogPosting / TechArticle / NewsArticle / SoftwareApplication for single posts
-        if ($archiveType === 'post' && $pageType !== 'QAPage') {
+        if ($archiveType === 'post') {
             $articleType = 'BlogPosting';
             if (in_array(
                 $customSchema,
@@ -240,13 +305,34 @@ final class SchemaGraphBuilder
                 $articleType = $customSchema;
             }
 
+            $schemaData = self::normalizeSchemaData(
+                $ctx['schema_data'] ?? [
+                    'app_category' => $ctx['app_category'] ?? '',
+                    'app_os' => $ctx['app_os'] ?? '',
+                    'app_price' => $ctx['app_price'] ?? '',
+                    'app_currency' => $ctx['app_currency'] ?? ''
+                ]
+            );
+            $appPrice = $schemaData['app_price'] ?? '';
+
+            // Avoid GSC "Missing field 'offers'" errors when SoftwareApplication lacks a verified price.
+            if ($articleType === 'SoftwareApplication' && $appPrice === '') {
+                $articleType = 'TechArticle';
+            }
+
             $authorName = TextHelper::trim((string) ($ctx['author_name'] ?? ''));
             $authorUrl = TextHelper::sanitizeUrl((string) ($ctx['author_url'] ?? ''), false);
-            $authorId = $siteUrl . '/#author-' . md5($authorName !== '' ? $authorName : 'default');
-            if ($authorName !== '') {
+            $reuseSitePerson =
+                $entityType === 'Person'
+                && ($authorName === '' || TextHelper::strtolower($authorName) === TextHelper::strtolower($entityName));
+            $authorRefId = '';
+            if ($reuseSitePerson) {
+                $authorRefId = $entityId;
+            } elseif ($authorName !== '') {
+                $authorRefId = $siteUrl . '/#author-' . md5($authorName);
                 $authorNode = [
                     '@type' => 'Person',
-                    '@id' => $authorId,
+                    '@id' => $authorRefId,
                     'name' => $authorName
                 ];
                 if ($authorUrl !== '') {
@@ -263,9 +349,17 @@ final class SchemaGraphBuilder
                     'name' => $headline,
                     'url' => $pageUrl,
                     'mainEntityOfPage' => ['@id' => $webpageId],
-                    'applicationCategory' => 'UtilitiesApplication',
-                    'publisher' => ['@id' => $entityId]
+                    'applicationCategory' => $schemaData['app_category'] ?? 'UtilitiesApplication',
+                    'publisher' => ['@id' => $entityId],
+                    'offers' => [
+                        '@type' => 'Offer',
+                        'price' => $appPrice,
+                        'priceCurrency' => $schemaData['app_currency'] ?? 'CNY'
+                    ]
                 ];
+                if (($schemaData['app_os'] ?? '') !== '') {
+                    $node['operatingSystem'] = $schemaData['app_os'];
+                }
                 if ($pageDesc !== '') {
                     $node['description'] = $pageDesc;
                 }
@@ -286,8 +380,8 @@ final class SchemaGraphBuilder
                     'publisher' => ['@id' => $entityId],
                     'inLanguage' => $inLanguage
                 ];
-                if ($authorName !== '') {
-                    $article['author'] = ['@id' => $authorId];
+                if ($authorRefId !== '') {
+                    $article['author'] = ['@id' => $authorRefId];
                 }
                 if ($publishedIso !== '') {
                     $article['datePublished'] = $publishedIso;

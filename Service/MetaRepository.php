@@ -40,6 +40,7 @@ final class MetaRepository
             'sitemap_exclude' => 0,
             'is_cornerstone' => 0,
             'schema_type' => '',
+            'schema_data' => '',
             'og_title' => '',
             'og_desc' => '',
             'og_image' => '',
@@ -608,6 +609,7 @@ final class MetaRepository
             'schema_type' => array_key_exists('schema_type', $input)
                 ? self::sanitizeSchemaType((string) $input['schema_type'])
                 : (string) $base['schema_type'],
+            'schema_data' => self::resolveSchemaData($input, (string) ($base['schema_data'] ?? '')),
             'og_title' => array_key_exists('og_title', $input)
                 ? TextHelper::substr(
                     TextHelper::collapseWhitespace(TextHelper::cleanUtf8((string) $input['og_title'])),
@@ -677,6 +679,7 @@ final class MetaRepository
             'sitemap_exclude' => (int) ($row['sitemap_exclude'] ?? 0),
             'is_cornerstone' => (int) ($row['is_cornerstone'] ?? 0),
             'schema_type' => (string) ($row['schema_type'] ?? ''),
+            'schema_data' => (string) ($row['schema_data'] ?? ''),
             'og_title' => (string) ($row['og_title'] ?? ''),
             'og_desc' => (string) ($row['og_desc'] ?? ''),
             'og_image' => (string) ($row['og_image'] ?? ''),
@@ -704,12 +707,63 @@ final class MetaRepository
     private static function sanitizeSchemaType(string $raw): string
     {
         $trimmed = TextHelper::trim($raw);
+        if ($trimmed === 'QAPage') {
+            return 'Article';
+        }
         $allowed = array_merge(
             array_keys(SchemaGraphBuilder::POST_SCHEMA_TYPES),
             array_keys(SchemaGraphBuilder::PAGE_SCHEMA_TYPES)
         );
 
         return in_array($trimmed, $allowed, true) ? $trimmed : '';
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private static function resolveSchemaData(array $input, string $fallback): string
+    {
+        $hasFields =
+            array_key_exists('app_category', $input)
+            || array_key_exists('app_os', $input)
+            || array_key_exists('app_price', $input)
+            || array_key_exists('app_currency', $input);
+        if (!$hasFields && !array_key_exists('schema_data', $input)) {
+            return $fallback;
+        }
+
+        $base = [];
+        if ($hasFields && $fallback !== '') {
+            $decodedBase = json_decode($fallback, true);
+            if (is_array($decodedBase)) {
+                $base = $decodedBase;
+            }
+        }
+        if (array_key_exists('schema_data', $input)) {
+            $rawJson = TextHelper::trim((string) $input['schema_data']);
+            if ($rawJson === '') {
+                $base = [];
+            } else {
+                $decoded = json_decode($rawJson, true);
+                if (is_array($decoded)) {
+                    $base = $decoded;
+                }
+            }
+        }
+
+        foreach (['app_category', 'app_os', 'app_price', 'app_currency'] as $key) {
+            if (array_key_exists($key, $input)) {
+                $base[$key] = $input[$key];
+            }
+        }
+
+        $normalized = SchemaGraphBuilder::normalizeSchemaData($base);
+        if ($normalized === []) {
+            return '';
+        }
+        $encoded = json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return is_string($encoded) ? TextHelper::substr($encoded, 0, 1000) : '';
     }
 
     public static function sanitizeTakeaways(string $raw): string

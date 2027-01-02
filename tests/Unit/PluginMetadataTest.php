@@ -15,7 +15,7 @@ final class PluginMetadataTest extends TestCase
 
         self::assertSame('SEOKit', $info['title']);
         self::assertSame('web.casa', $info['author']);
-        self::assertSame('1.1.1', $info['version']);
+        self::assertSame('1.2.0', $info['version']);
         self::assertSame('1.2.1', $info['since']);
         self::assertTrue($info['activate']);
         self::assertTrue($info['deactivate']);

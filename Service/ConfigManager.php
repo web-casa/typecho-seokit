@@ -15,8 +15,8 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 final class ConfigManager
 {
     public const PLUGIN_NAME = 'SEOKit';
-    public const VERSION = '1.1.1';
-    public const SCHEMA_VERSION = 2;
+    public const VERSION = '1.2.0';
+    public const SCHEMA_VERSION = 3;
 
     public const UI_MODES = ['simple', 'advanced'];
     public const HEAD_MODES = ['smart', 'hook_only'];
@@ -95,6 +95,7 @@ final class ConfigManager
             'enableRobotsRoute' => 0,
             'robotsAiSearchPolicy' => 'allow',
             'robotsAiTrainPolicy' => 'allow',
+            'robotsContentSignal' => 0,
             'robotsExtra' => '',
             'enableIndexNow' => 0,
             'indexNowKey' => '',
@@ -335,6 +336,7 @@ final class ConfigManager
             'enableRobotsRoute' => self::toFlag($input['enableRobotsRoute'] ?? $d['enableRobotsRoute']),
             'robotsAiSearchPolicy' => $robotsSearch,
             'robotsAiTrainPolicy' => $robotsTrain,
+            'robotsContentSignal' => self::toFlag($input['robotsContentSignal'] ?? $d['robotsContentSignal']),
             'robotsExtra' => self::normalizeMultiline(self::toString($input['robotsExtra'] ?? '')),
             'enableIndexNow' => self::toFlag($input['enableIndexNow'] ?? $d['enableIndexNow']),
             'indexNowKey' => $indexNowKey,
@@ -546,6 +548,7 @@ final class ConfigManager
             'enableRobotsRoute',
             'robotsAiSearchPolicy',
             'robotsAiTrainPolicy',
+            'robotsContentSignal',
             'robotsExtra',
             'enableIndexNow',
             'enableBaiduPush',

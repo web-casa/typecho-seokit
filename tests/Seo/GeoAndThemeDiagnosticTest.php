@@ -295,6 +295,12 @@ final class GeoAndThemeDiagnosticTest extends TypechoSqliteTestCase
             'page_url' => 'https://example.com/app/',
             'archive_type' => 'post',
             'schema_type' => 'SoftwareApplication',
+            'schema_data' => (string) json_encode([
+                'app_category' => 'DeveloperApplication',
+                'app_os' => 'Web',
+                'app_price' => '0',
+                'app_currency' => 'CNY'
+            ]),
             'title' => 'MyTool',
             'abstract' => 'Software GEO summary.'
         ]);

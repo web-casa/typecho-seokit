@@ -108,9 +108,16 @@ final class FrontendSeoAndSynergyTest extends TypechoSqliteTestCase
 
         $cfg['robotsAiTrainPolicy'] = 'disallow';
         $robots = FallbackSitemapGenerator::generateRobotsTxt($this->db, $options, $cfg);
-        self::assertStringContainsString('User-agent: OAI-SearchBot', $robots);
-        self::assertStringContainsString("User-agent: OAI-SearchBot\nAllow: /", $robots);
+        self::assertStringContainsString(
+            "User-agent: OAI-SearchBot\nDisallow: /admin/\nDisallow: /action/\nAllow: /",
+            $robots
+        );
+        self::assertStringContainsString('User-agent: Amazonbot', $robots);
+        self::assertStringContainsString('User-agent: Amzn-SearchBot', $robots);
         self::assertStringContainsString("User-agent: GPTBot\nDisallow: /", $robots);
+        self::assertStringContainsString("User-agent: GoogleOther\nDisallow: /", $robots);
+        self::assertStringContainsString("User-agent: Meta-ExternalAgent\nDisallow: /", $robots);
+        self::assertStringNotContainsString("User-agent: Amazonbot\nDisallow: /\n", $robots);
         self::assertStringNotContainsString('Disallow: /search/', $robots);
 
         // Simulate SitemapExpert already owning /sitemap.xml and /robots.txt.

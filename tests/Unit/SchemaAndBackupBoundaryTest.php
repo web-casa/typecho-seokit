@@ -55,11 +55,12 @@ final class SchemaAndBackupBoundaryTest extends TypechoSqliteTestCase
 
         foreach ([
             ['post', 'TechArticle', 'TechArticle'],
-            ['post', 'SoftwareApplication', 'SoftwareApplication'],
-            ['post', 'QAPage', 'QAPage'],
+            ['post', 'SoftwareApplication', 'TechArticle'],
+            ['post', 'QAPage', 'Article'],
             ['category', '', 'CollectionPage'],
             ['search', '', 'SearchResultsPage'],
-            ['page', 'AboutPage', 'AboutPage']
+            ['page', 'AboutPage', 'AboutPage'],
+            ['page', 'ProfilePage', 'ProfilePage']
         ] as [$archiveType, $customSchema, $expectedType]) {
             $g = SchemaGraphBuilder::buildGraph(array_merge($commonCtx, [
                 'archive_type' => $archiveType,
@@ -71,7 +72,68 @@ final class SchemaAndBackupBoundaryTest extends TypechoSqliteTestCase
                 $types,
                 sprintf('Missing %s for %s/%s', $expectedType, $archiveType, $customSchema)
             );
+            if ($customSchema === 'ProfilePage') {
+                foreach ($g['@graph'] as $node) {
+                    if (is_array($node) && ($node['@type'] ?? '') === 'ProfilePage') {
+                        self::assertSame(['@id' => 'https://example.com/#organization'], $node['mainEntity'] ?? null);
+                    }
+                }
+            }
         }
+
+        // SoftwareApplication with verified price (0 = free) emits Offer; personal site reuses #person entity.
+        $swOk = SchemaGraphBuilder::buildGraph(array_merge($commonCtx, [
+            'entity_type' => 'person',
+            'entity_name' => '作者',
+            'archive_type' => 'post',
+            'schema_type' => 'SoftwareApplication',
+            'schema_data' => (string) json_encode([
+                'app_category' => 'DeveloperApplication',
+                'app_os' => 'Linux, macOS',
+                'app_price' => '0',
+                'app_currency' => 'USD'
+            ])
+        ]));
+        $swTypes = array_column((array) $swOk['@graph'], '@type');
+        self::assertContains('SoftwareApplication', $swTypes);
+        foreach ($swOk['@graph'] as $node) {
+            if (is_array($node) && ($node['@type'] ?? '') === 'SoftwareApplication') {
+                self::assertSame('DeveloperApplication', $node['applicationCategory']);
+                self::assertSame('Linux, macOS', $node['operatingSystem']);
+                self::assertSame('0', $node['offers']['price'] ?? null);
+                self::assertSame('USD', $node['offers']['priceCurrency'] ?? null);
+            }
+        }
+
+        $personPost = SchemaGraphBuilder::buildGraph(array_merge($commonCtx, [
+            'entity_type' => 'person',
+            'entity_name' => '作者',
+            'archive_type' => 'post',
+            'schema_type' => 'BlogPosting',
+            'search_target' => ''
+        ]));
+        $personNodes = array_filter($personPost['@graph'], static function ($n): bool {
+            return is_array($n) && ($n['@type'] ?? '') === 'Person';
+        });
+        self::assertCount(1, $personNodes);
+        foreach ($personPost['@graph'] as $node) {
+            if (is_array($node) && ($node['@type'] ?? '') === 'WebSite') {
+                self::assertArrayNotHasKey('potentialAction', $node);
+            }
+            if (is_array($node) && ($node['@type'] ?? '') === 'BlogPosting') {
+                self::assertSame(['@id' => 'https://example.com/#person'], $node['author'] ?? null);
+            }
+        }
+
+        // Oversized price string is rejected before JSON encoding (never truncates JSON into invalid payload).
+        $badPrice = SchemaGraphBuilder::normalizeSchemaData([
+            'app_category' => 'DeveloperApplication',
+            'app_os' => 'Web',
+            'app_price' => str_repeat('9', 1000),
+            'app_currency' => 'USD'
+        ]);
+        self::assertSame('', $badPrice['app_price'] ?? '');
+        self::assertSame('Web', $badPrice['app_os'] ?? '');
     }
 
     public function testBackupRestoreRejectsMalformedPayloadsAndRollbackIsIdempotent(): void

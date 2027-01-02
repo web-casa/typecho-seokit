@@ -967,6 +967,16 @@
     });
   }
 
+  var elSchemaType = document.getElementById('seokit-schema-type');
+  var elSwSchemaFields = document.getElementById('seokit-sw-schema-fields');
+  if (elSchemaType && elSwSchemaFields) {
+    var syncSwSchemaFields = function () {
+      elSwSchemaFields.hidden = elSchemaType.value !== 'SoftwareApplication';
+    };
+    elSchemaType.addEventListener('change', syncSwSchemaFields);
+    syncSwSchemaFields();
+  }
+
   runAnalysis();
   if (elFocus && elFocus.value.trim()) {
     checkCannibalization();

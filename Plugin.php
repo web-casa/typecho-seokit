@@ -40,7 +40,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package SEOKit
  * @author web.casa
- * @version 1.1.1
+ * @version 1.2.0
  * @since 1.2.1
  * @link https://web.casa/typecho
  */

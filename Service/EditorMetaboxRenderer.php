@@ -531,6 +531,17 @@ final class EditorMetaboxRenderer
                 </div>
 
                 <!-- Tab 3: Schema.org @graph -->
+                <?php
+
+                $schemaData = SchemaGraphBuilder::normalizeSchemaData($meta['schema_data'] ?? '');
+                $curSchemaType = (string) ($meta['schema_type'] ?? '');
+                if ($objectType === 'post' && $curSchemaType === 'QAPage') {
+                    $curSchemaType = 'Article';
+                }
+                $isSwSchema = $curSchemaType === 'SoftwareApplication';
+                $appCatVal = $schemaData['app_category'] ?? 'UtilitiesApplication';
+                $appCurVal = $schemaData['app_currency'] ?? 'CNY';
+                ?>
                 <div class="seokit-panel" role="tabpanel" data-seokit-panel="schema" hidden>
                     <div class="seokit-info-banner">
                         SEOKit 自动输出通过 <code>@id</code> 串联的 <strong>Schema.org JSON-LD <code>@graph</code></strong>（WebSite ↔ Organization/Person ↔ WebPage ↔ Article/BlogPosting ↔ BreadcrumbList）。仅提供当前受搜索引擎支持且需正文真实匹配的类型。
@@ -540,13 +551,52 @@ final class EditorMetaboxRenderer
                         <select id="seokit-schema-type" name="seokit[schema_type]" class="seokit-select">
                             <?php foreach ($schemaOptions as $val => $label): ?>
                                 <option value="<?php echo TextHelper::escHtml($val); ?>"<?php echo
-                                    (string) ($meta['schema_type'] ?? '') === $val ? ' selected' : ''; ?>>
+                                    $curSchemaType === $val ? ' selected' : ''; ?>>
                                     <?php echo TextHelper::escHtml($label); ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
-                        <span class="seokit-field-note">提示：Google 已停用 HowTo 与 FAQPage 富结果展示，仅在页面本身属于真实用户问答时选择 QAPage；选择 SoftwareApplication 请确保正文包含真实软件信息。</span>
+                        <span class="seokit-field-note">提示：Google 已停用 HowTo 与 FAQPage 富结果，且单作者文章严禁使用裸 QAPage；选择 SoftwareApplication 时请填写下方价格（免费/开源请填 0），否则前台将自动回退为 TechArticle 以避免富结果报错。</span>
                     </div>
+                    <?php if ($objectType === 'post'): ?>
+                        <div class="seokit-field-grid" id="seokit-sw-schema-fields"<?php echo
+                            $isSwSchema ? '' : ' hidden'; ?>>
+                            <div class="seokit-field">
+                                <label for="seokit-app-category">应用类别（applicationCategory）</label>
+                                <select id="seokit-app-category" name="seokit[app_category]" class="seokit-select">
+                                    <?php foreach (SchemaGraphBuilder::APP_CATEGORIES as $catKey => $catLabel): ?>
+                                        <option value="<?php echo TextHelper::escHtml($catKey); ?>"<?php echo
+                                            $appCatVal === $catKey ? ' selected' : ''; ?>>
+                                            <?php echo TextHelper::escHtml($catLabel); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="seokit-field">
+                                <label for="seokit-app-os">运行平台（operatingSystem，可选）</label>
+                                <input type="text" id="seokit-app-os" name="seokit[app_os]" class="seokit-input"
+                                       value="<?php echo TextHelper::escHtml($schemaData['app_os'] ?? ''); ?>"
+                                       placeholder="例如：Web, Windows, macOS, Linux" autocomplete="off" />
+                            </div>
+                            <div class="seokit-field">
+                                <label for="seokit-app-price">价格（Offer.price，免费/开源填 0）</label>
+                                <input type="text" id="seokit-app-price" name="seokit[app_price]" class="seokit-input"
+                                       value="<?php echo TextHelper::escHtml($schemaData['app_price'] ?? ''); ?>"
+                                       placeholder="例如：0 或 29.00" autocomplete="off" inputmode="decimal" />
+                            </div>
+                            <div class="seokit-field">
+                                <label for="seokit-app-currency">货币（Offer.priceCurrency）</label>
+                                <select id="seokit-app-currency" name="seokit[app_currency]" class="seokit-select">
+                                    <?php foreach (SchemaGraphBuilder::APP_CURRENCIES as $curCode): ?>
+                                        <option value="<?php echo TextHelper::escHtml($curCode); ?>"<?php echo
+                                            $appCurVal === $curCode ? ' selected' : ''; ?>>
+                                            <?php echo TextHelper::escHtml($curCode); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        </div>
+                    <?php endif; ?>
                 </div>
 
                 <!-- Tab 4: Social Open Graph & X Card -->

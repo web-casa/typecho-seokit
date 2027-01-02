@@ -151,6 +151,7 @@ final class DatabaseMigrator
                         `sitemap_exclude` tinyint NOT NULL DEFAULT 0,
                         `is_cornerstone` tinyint NOT NULL DEFAULT 0,
                         `schema_type` varchar(48) NOT NULL DEFAULT '',
+                        `schema_data` varchar(1000) NOT NULL DEFAULT '',
                         `og_title` varchar(255) NOT NULL DEFAULT '',
                         `og_desc` varchar(500) NOT NULL DEFAULT '',
                         `og_image` varchar(500) NOT NULL DEFAULT '',
@@ -240,6 +241,7 @@ final class DatabaseMigrator
                         \"sitemap_exclude\" smallint NOT NULL DEFAULT 0,
                         \"is_cornerstone\" smallint NOT NULL DEFAULT 0,
                         \"schema_type\" varchar(48) NOT NULL DEFAULT '',
+                        \"schema_data\" varchar(1000) NOT NULL DEFAULT '',
                         \"og_title\" varchar(255) NOT NULL DEFAULT '',
                         \"og_desc\" varchar(500) NOT NULL DEFAULT '',
                         \"og_image\" varchar(500) NOT NULL DEFAULT '',
@@ -324,6 +326,7 @@ final class DatabaseMigrator
                         \"sitemap_exclude\" INTEGER NOT NULL DEFAULT 0,
                         \"is_cornerstone\" INTEGER NOT NULL DEFAULT 0,
                         \"schema_type\" TEXT NOT NULL DEFAULT '',
+                        \"schema_data\" TEXT NOT NULL DEFAULT '',
                         \"og_title\" TEXT NOT NULL DEFAULT '',
                         \"og_desc\" TEXT NOT NULL DEFAULT '',
                         \"og_image\" TEXT NOT NULL DEFAULT '',
@@ -440,6 +443,11 @@ final class DatabaseMigrator
             'geo_takeaways' => [
                 'mysql' => "varchar(1500) NOT NULL DEFAULT ''",
                 'pgsql' => "varchar(1500) NOT NULL DEFAULT ''",
+                'sqlite' => "TEXT NOT NULL DEFAULT ''"
+            ],
+            'schema_data' => [
+                'mysql' => "varchar(1000) NOT NULL DEFAULT ''",
+                'pgsql' => "varchar(1000) NOT NULL DEFAULT ''",
                 'sqlite' => "TEXT NOT NULL DEFAULT ''"
             ]
         ];

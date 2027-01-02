@@ -12,22 +12,36 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
 }
 
 /**
- * Lightweight fallback XML Sitemap (with simple pagination beyond 2,000 items)
- * and separated AI-crawler robots.txt generator.
+ * Lightweight fallback XML Sitemap (with pagination & empty-chunk guard beyond 2,000 items)
+ * and RFC 9309-compliant 2027.01 three-tier AI-crawler robots.txt generator.
  * Disabled by default so SEOKit never steals routes from SitemapExpert.
  */
 final class FallbackSitemapGenerator
 {
     public const DEFAULT_PAGE_SIZE = 2000;
 
-    private const AI_SEARCH_BOTS = ['OAI-SearchBot', 'Claude-SearchBot', 'PerplexityBot'];
-    private const AI_TRAIN_BOTS = [
+    public const AI_SEARCH_BOTS = [
+        'OAI-SearchBot',
+        'Claude-SearchBot',
+        'PerplexityBot',
+        'Amazonbot',
+        'Amzn-SearchBot'
+    ];
+    public const AI_TRAIN_BOTS = [
         'GPTBot',
-        'ClaudeBot',
         'Google-Extended',
+        'GoogleOther',
+        'ClaudeBot',
+        'Applebot-Extended',
+        'Meta-ExternalAgent',
         'Bytespider',
-        'CCBot',
-        'Applebot-Extended'
+        'CCBot'
+    ];
+    public const AI_USER_FETCH_BOTS = [
+        'ChatGPT-User',
+        'Claude-User',
+        'Perplexity-User',
+        'Amzn-User'
     ];
 
     public static function generateSitemapXml(
@@ -47,20 +61,39 @@ final class FallbackSitemapGenerator
         $totalPublic = self::countPublicCandidates($db, $now);
         if ($totalPublic > $pageSize) {
             $pages = (int) ceil($totalPublic / $pageSize);
-            $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
-            $xml .= '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+            $validPages = [];
+            $singlePageEntries = null;
             for ($i = 1; $i <= $pages; $i++) {
-                $loc = $resolver->endpointUrl('sitemap-seokit-' . (string) $i . '.xml') ?? '';
-                if ($loc === '') {
-                    continue;
+                if (count($validPages) === 0) {
+                    $firstEntries = self::collectEntries($db, $options, $resolver, $i, $pageSize, $now, $i === 1);
+                    if ($firstEntries !== []) {
+                        $validPages[] = $i;
+                        $singlePageEntries = $firstEntries;
+                    }
+                } elseif (self::pageHasEligibleEntry($db, $options, $resolver, $i, $pageSize, $now)) {
+                    $validPages[] = $i;
+                    $singlePageEntries = null;
                 }
-                $xml .= "  <sitemap>\n";
-                $xml .= '    <loc>' . TextHelper::escXml($loc) . "</loc>\n";
-                $xml .= "  </sitemap>\n";
             }
-            $xml .= "</sitemapindex>\n";
+            if (count($validPages) === 1 && $singlePageEntries !== null) {
+                return self::renderUrlset($singlePageEntries);
+            }
+            if ($validPages !== []) {
+                $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
+                $xml .= '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+                foreach ($validPages as $i) {
+                    $loc = $resolver->endpointUrl('sitemap-seokit-' . (string) $i . '.xml') ?? '';
+                    if ($loc === '') {
+                        continue;
+                    }
+                    $xml .= "  <sitemap>\n";
+                    $xml .= '    <loc>' . TextHelper::escXml($loc) . "</loc>\n";
+                    $xml .= "  </sitemap>\n";
+                }
+                $xml .= "</sitemapindex>\n";
 
-            return $xml;
+                return $xml;
+            }
         }
 
         $entries = self::collectEntries($db, $options, $resolver, 1, $pageSize, $now, true);
@@ -70,7 +103,7 @@ final class FallbackSitemapGenerator
 
     /**
      * Render a paginated child sitemap (/sitemap-seokit-[page].xml).
-     * Returns null when $page is out of bounds.
+     * Returns null when $page is out of bounds or yields zero eligible URLs.
      */
     public static function generateSitemapPageXml(
         Db $db,
@@ -97,6 +130,9 @@ final class FallbackSitemapGenerator
         }
 
         $entries = self::collectEntries($db, $options, $resolver, $page, $pageSize, $now, $page === 1);
+        if ($entries === []) {
+            return null;
+        }
 
         return self::renderUrlset($entries);
     }
@@ -115,27 +151,57 @@ final class FallbackSitemapGenerator
         $adminDir = defined('__TYPECHO_ADMIN_DIR__') ? (string) constant('__TYPECHO_ADMIN_DIR__') : '/admin/';
         $adminNorm = rtrim(TextHelper::normalizePath($adminDir), '/') . '/';
 
+        $searchPolicy = (string) ($config['robotsAiSearchPolicy'] ?? 'allow');
+        $trainPolicy = (string) ($config['robotsAiTrainPolicy'] ?? 'allow');
+        $emitSignal = (int) ($config['robotsContentSignal'] ?? 0) === 1;
+        $signalLine =
+            'Content-Signal: search=yes, ai-input='
+            . ($searchPolicy === 'disallow' ? 'no' : 'yes')
+            . ', ai-train='
+            . ($trainPolicy === 'disallow' ? 'no' : 'yes');
+
         $lines = [
             'User-agent: *',
             'Disallow: ' . $adminNorm,
-            'Disallow: /action/',
-            'Allow: /',
-            ''
+            'Disallow: /action/'
         ];
+        if ($emitSignal) {
+            $lines[] = $signalLine;
+        }
+        $lines[] = 'Allow: /';
+        $lines[] = '';
 
-        $searchPolicy = (string) ($config['robotsAiSearchPolicy'] ?? 'allow');
-        $lines[] = '# AI Search Citation Crawlers (decoupled from model training)';
-        foreach (self::AI_SEARCH_BOTS as $bot) {
-            $lines[] = 'User-agent: ' . $bot;
-            $lines[] = $searchPolicy === 'disallow' ? 'Disallow: /' : 'Allow: /';
-            $lines[] = '';
+        $lines[] = '# Tier 1: AI Search Citation Crawlers (decoupled from model training; RFC 9309 compliant)';
+        if ($searchPolicy === 'disallow') {
+            foreach (array_merge(self::AI_SEARCH_BOTS, self::AI_USER_FETCH_BOTS) as $bot) {
+                $lines[] = 'User-agent: ' . $bot;
+                if ($emitSignal) {
+                    $lines[] = $signalLine;
+                }
+                $lines[] = 'Disallow: /';
+                $lines[] = '';
+            }
+        } else {
+            // Repeat restricted paths inside every named group so RFC 9309 crawlers never lose /admin/ protection.
+            foreach (self::AI_SEARCH_BOTS as $bot) {
+                $lines[] = 'User-agent: ' . $bot;
+                $lines[] = 'Disallow: ' . $adminNorm;
+                $lines[] = 'Disallow: /action/';
+                if ($emitSignal) {
+                    $lines[] = $signalLine;
+                }
+                $lines[] = 'Allow: /';
+                $lines[] = '';
+            }
         }
 
-        $trainPolicy = (string) ($config['robotsAiTrainPolicy'] ?? 'allow');
         if ($trainPolicy === 'disallow') {
-            $lines[] = '# AI Model Training Crawlers (does not affect search indexing)';
+            $lines[] = '# Tier 2: AI Model Training Tokens & Crawlers (does not affect Google Search / AI Overviews)';
             foreach (self::AI_TRAIN_BOTS as $bot) {
                 $lines[] = 'User-agent: ' . $bot;
+                if ($emitSignal) {
+                    $lines[] = $signalLine;
+                }
                 $lines[] = 'Disallow: /';
                 $lines[] = '';
             }
@@ -283,6 +349,84 @@ final class FallbackSitemapGenerator
         }
 
         return $entries;
+    }
+
+    /**
+     * Lightweight short-circuiting probe returning true as soon as one eligible entry exists in $page.
+     */
+    private static function pageHasEligibleEntry(
+        Db $db,
+        Options $options,
+        TrustedUrlResolver $resolver,
+        int $page,
+        int $pageSize,
+        int $now
+    ): bool {
+        $contents = $db->fetchAll(
+            $db
+                ->select('cid', 'slug', 'created', 'type', 'status', 'password')
+                ->from('table.contents')
+                ->where('type IN ?', ['post', 'page'])
+                ->where('status = ?', 'publish')
+                ->where('created <= ?', $now)
+                ->where("(password IS NULL OR password = '')")
+                ->order('cid', Db::SORT_DESC)
+                ->page($page, $pageSize)
+        );
+        if ($contents === []) {
+            return false;
+        }
+        $contentCids = [];
+        foreach ($contents as $row) {
+            if (is_array($row) && isset($row['cid'])) {
+                $contentCids[] = (int) $row['cid'];
+            }
+        }
+        $postMetas = MetaRepository::findManyByIds($db, 'post', $contentCids);
+        $pageMetas = MetaRepository::findManyByIds($db, 'page', $contentCids);
+        $fieldsMap = MetaRepository::loadContentFieldsMap($db, $contentCids);
+
+        foreach ($contents as $row) {
+            if (!is_array($row) || !isset($row['cid'])) {
+                continue;
+            }
+            $cid = (int) $row['cid'];
+            $type = (string) $row['type'];
+            $meta = $type === 'page' ? $pageMetas[$cid] ?? [] : $postMetas[$cid] ?? [];
+            $fields = $fieldsMap[$cid] ?? [];
+            if ((int) ($meta['robots_noindex'] ?? 0) === 1 || (int) ($meta['sitemap_exclude'] ?? 0) === 1) {
+                continue;
+            }
+            if ((int) ($meta['robots_noindex'] ?? 0) === 0 && EligibilityPolicy::fieldsIndicateNoindex($fields)) {
+                continue;
+            }
+            if (isset($fields['sitemap_exclude']) && TextHelper::isTruthyFlag($fields['sitemap_exclude'])) {
+                continue;
+            }
+            // Only compute full permalink (with category query) for candidate rows that pass meta/field checks.
+            $mids = [];
+            if ($type === 'post') {
+                $relRows = $db->fetchAll(
+                    $db
+                        ->select('r.mid')
+                        ->from('table.relationships AS r')
+                        ->join('table.metas AS m', 'm.mid = r.mid')
+                        ->where('m.type = ?', 'category')
+                        ->where('r.cid = ?', $cid)
+                );
+                foreach ($relRows as $rel) {
+                    if (is_array($rel) && isset($rel['mid'])) {
+                        $mids[] = (int) $rel['mid'];
+                    }
+                }
+            }
+            $url = $resolver->contentUrl($row, $mids) ?? '';
+            if ($url !== '' && EligibilityPolicy::isSitemapEligible($row, $meta, $fields, $url, $now, $resolver)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

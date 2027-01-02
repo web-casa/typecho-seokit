@@ -268,9 +268,14 @@ final class HeadManager
             }
             if (is_object($archive->author)) {
                 $authorName = TextHelper::trim((string) ($archive->author->screenName ?? ''));
-                $rawAuthorUrl = (string) ($archive->author->permalink ?? '');
-                if ($rawAuthorUrl !== '') {
-                    $authorUrl = $urlResolver->rebaseToTrustedOrigin($rawAuthorUrl) ?? '';
+                $authorWebsite = TextHelper::sanitizeUrl((string) ($archive->author->url ?? ''), false);
+                if ($authorWebsite !== '') {
+                    $authorUrl = $authorWebsite;
+                } elseif ((int) $config['noindexAuthorDate'] === 0) {
+                    $rawAuthorUrl = (string) ($archive->author->permalink ?? '');
+                    if ($rawAuthorUrl !== '') {
+                        $authorUrl = $urlResolver->rebaseToTrustedOrigin($rawAuthorUrl) ?? '';
+                    }
                 }
             }
 
@@ -514,9 +519,11 @@ final class HeadManager
                 'entity_name' => (string) $config['siteEntityName'],
                 'entity_logo' => $logoAbs,
                 'same_as' => $sameAs,
-                'search_target' => $archiveType === 'index' ? $searchTarget : '',
+                'search_target' =>
+                    $archiveType === 'index' && (int) $config['noindexSearch'] === 0 ? $searchTarget : '',
                 'archive_type' => $archiveType,
                 'schema_type' => (string) $meta['schema_type'],
+                'schema_data' => (string) ($meta['schema_data'] ?? ''),
                 'title' => $finalTitle,
                 'headline' => $primaryTitle,
                 'description' => $finalDesc,
